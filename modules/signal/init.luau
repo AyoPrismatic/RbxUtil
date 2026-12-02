@@ -40,6 +40,9 @@ type Runner = { thread: thread, resumeAt: any }
 -- The currently idle runner.
 local freeRunner: Runner? = nil
 
+-- Idle runners beyond the one above (nested fires and yielding handlers need several).
+local spareRunners = {}
+
 -- Calls the handlers from `item` on, all on this runner's thread. A handler that yields
 -- or errors leaves `resumeAt` set, and Fire carries on from there with another runner;
 -- when the yielded handler finishes later, this runner must not walk on.
@@ -62,7 +65,11 @@ local function callHandlers(runner, item, ...)
 		end
 		item = next
 	until not item
-	freeRunner = runner
+	if not freeRunner then
+		freeRunner = runner
+	elseif #spareRunners < 16 then
+		table.insert(spareRunners, runner)
+	end
 end
 
 -- Only the runner itself is passed in here: other varargs would stay on the stack and
@@ -332,7 +339,7 @@ end
 function Signal:Fire(...)
 	local item = self._next
 	while item do
-		local runner = freeRunner
+		local runner = freeRunner or table.remove(spareRunners)
 		freeRunner = nil
 		-- The idle runner may have been cancelled by a handler that kept
 		-- `coroutine.running()`, so check that it can still be resumed.

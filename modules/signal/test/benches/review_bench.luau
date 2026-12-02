@@ -115,6 +115,61 @@ H.bench(base, now, {
 		end,
 	},
 	{
+		"nested fire, depth 3",
+		function(Signal)
+			local a, b, c = Signal.new(), Signal.new(), Signal.new()
+			a:Connect(function()
+				b:Fire()
+			end)
+			b:Connect(function()
+				c:Fire()
+			end)
+			c:Connect(noop)
+			return a
+		end,
+		fire,
+	},
+	{
+		"5 yielding listeners",
+		function(Signal)
+			local s, parked = Signal.new(), {}
+			for i = 1, 5 do
+				s:Connect(function()
+					parked[i] = coroutine.running()
+					coroutine.yield()
+				end)
+			end
+			return { s = s, parked = parked }
+		end,
+		function(_, state)
+			for _ = 1, N / 5 do
+				state.s:Fire()
+				for _, thread in state.parked do
+					H.task.spawn(thread)
+				end
+			end
+		end,
+	},
+	{
+		"destroy after 20000 waits",
+		function(Signal)
+			local s = Signal.new()
+			local threads = table.create(N)
+			for i = 1, N do
+				threads[i] = H.task.spawn(function()
+					s:Wait()
+				end)
+			end
+			s:Fire()
+			return s
+		end,
+		function(_, s)
+			for _ = 1, 100 do
+				s:DisconnectAll()
+			end
+		end,
+	},
+	{
 		"getconnections 10",
 		filled(10),
 		function(_, s)
