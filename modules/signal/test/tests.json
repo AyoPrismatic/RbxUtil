@@ -1,7 +1,7 @@
 {
-	"passed": 79,
+	"passed": 89,
 	"failed": 0,
-	"known_failures": 0,
+	"known_failures": 4,
 	"tests": [
 		{"id": "upstream/suite-runs", "status": "pass"},
 		{"id": "upstream/ConnectOnce/should only capture first fire", "status": "pass"},
@@ -81,6 +81,20 @@
 		{"id": "fuzz/17", "status": "pass"},
 		{"id": "fuzz/18", "status": "pass"},
 		{"id": "fuzz/19", "status": "pass"},
-		{"id": "fuzz/20", "status": "pass"}
+		{"id": "fuzz/20", "status": "pass"},
+		{"id": "bug/cancelled-idle-runner-keeps-fire-working", "status": "known_failure", "note": "upstream bug: dead thread stays cached as the free runner"},
+		{"id": "bug/wait-resumed-elsewhere-does-not-kill-the-runner", "status": "known_failure", "note": "upstream bug: stale Wait entry is cancelled by DisconnectAll"},
+		{"id": "bug/wait-resumed-elsewhere-is-not-resumed-again", "status": "known_failure", "note": "upstream bug: the old Wait connection resumes an unrelated yield"},
+		{"id": "bug/runner-does-not-pin-its-first-call", "status": "known_failure", "note": "upstream bug: the runner's varargs keep the first handler and arguments alive"},
+		{"id": "differential/1-50", "status": "pass"},
+		{"id": "differential/51-100", "status": "pass"},
+		{"id": "differential/101-150", "status": "pass"},
+		{"id": "differential/151-200", "status": "pass"},
+		{"id": "differential/201-250", "status": "pass"},
+		{"id": "differential/251-300", "status": "pass"},
+		{"id": "differential/301-350", "status": "pass"},
+		{"id": "differential/351-400", "status": "pass"},
+		{"id": "differential/401-450", "status": "pass"},
+		{"id": "differential/451-500", "status": "pass"}
 	]
 }

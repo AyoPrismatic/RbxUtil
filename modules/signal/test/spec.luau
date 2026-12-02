@@ -6,7 +6,7 @@
 
 local fs = require("@lune/fs")
 local H = require("./harness")
-local test, eq, deepEq, throws = H.test, H.eq, H.deepEq, H.throws
+local test, known, eq, deepEq, throws = H.test, H.known, H.eq, H.deepEq, H.throws
 local task = H.task
 
 local runner = H.instance("Folder", "TestRunner", H.services.ServerScriptService)
@@ -653,6 +653,182 @@ for seed = 1, 20 do
 		end
 		deepEq(log, want)
 	end)
+end
+
+-- Runner and Wait bugs found in upstream 2.0.3 -----------------------------------
+
+local function fresh(path)
+	return H.require(H.module("signal", nil, fs.readFile(path or "init.luau")))
+end
+
+known("bug/cancelled-idle-runner-keeps-fire-working", "upstream bug: dead thread stays cached as the free runner", function()
+	local Fresh = fresh()
+	local s, thread = Fresh.new(), nil
+	s:Connect(function()
+		thread = coroutine.running()
+	end)
+	s:Fire()
+	task.cancel(thread)
+	local other, n = Fresh.new(), 0
+	other:Connect(function()
+		n += 1
+	end)
+	other:Fire()
+	other:Fire()
+	eq(n, 2)
+end)
+
+known("bug/wait-resumed-elsewhere-does-not-kill-the-runner", "upstream bug: stale Wait entry is cancelled by DisconnectAll", function()
+	local Fresh = fresh()
+	local waited, s, thread = Fresh.new(), Fresh.new(), nil
+	s:Connect(function()
+		thread = coroutine.running()
+		waited:Wait()
+	end)
+	s:Fire()
+	task.spawn(thread) -- e.g. a timeout resumes the waiter; the handler then finishes
+	waited:DisconnectAll()
+	eq(#H.scheduler.warnings, 0)
+	local n = 0
+	local other = Fresh.new()
+	other:Connect(function()
+		n += 1
+	end)
+	other:Fire()
+	eq(n, 1)
+end)
+
+known("bug/wait-resumed-elsewhere-is-not-resumed-again", "upstream bug: the old Wait connection resumes an unrelated yield", function()
+	local a, b, got = Signal.new(), Signal.new(), {}
+	local thread = task.spawn(function()
+		table.insert(got, (a:Wait()))
+		table.insert(got, (b:Wait()))
+	end)
+	task.spawn(thread, "timeout")
+	a:Fire("stale")
+	deepEq(got, { "timeout" })
+	eq(#a:GetConnections(), 0)
+	b:Fire("real")
+	deepEq(got, { "timeout", "real" })
+end)
+
+known("bug/runner-does-not-pin-its-first-call", "upstream bug: the runner's varargs keep the first handler and arguments alive", function()
+	local Fresh = fresh()
+	local weak = setmetatable({}, { __mode = "k" })
+	do
+		local s, payload = Fresh.new(), {}
+		weak[payload] = true
+		s:Connect(function() end)
+		s:Fire(payload)
+		s:Destroy()
+	end
+	local other = Fresh.new()
+	other:Connect(function() end)
+	other:Fire()
+	H.collect()
+	H.collect()
+	eq(next(weak), nil)
+end)
+
+-- Differential fuzz against upstream 2.0.3 (test/upstream.luau), with operations from
+-- inside handlers: nested fires, yields, errors, Wait, DisconnectAll and deferred fires.
+do
+	local function run(Impl, seed)
+		H.reset()
+		local S = H.scheduler
+		local x = seed * 7919 + 13
+		local function rand(n)
+			x = (x * 1103515245 + 12345) % 2147483648
+			return (x // 65536) % n + 1
+		end
+		local log, conns, yielded = {}, {}, {}
+		local id, depth = 0, 0
+		local function add(...)
+			table.insert(log, table.concat({ ... }, ":"))
+		end
+		local signals = { Impl.new(), Impl.new(), Impl.new() }
+		local op
+		local function handler()
+			id += 1
+			local me = id
+			return function(...)
+				add("call", me, select("#", ...), tostring((...)))
+				depth += 1
+				if depth < 6 and #log < 2000 then
+					for _ = 1, rand(3) - 1 do
+						op()
+					end
+				end
+				depth -= 1
+				local r = rand(12)
+				if r == 1 then
+					error("E" .. me, 0)
+				elseif r <= 3 then
+					table.insert(yielded, coroutine.running())
+					add("resumed", me, tostring((coroutine.yield())), tostring((...)))
+				end
+			end
+		end
+		function op()
+			local s, r = signals[rand(3)], rand(40)
+			if r <= 10 then
+				table.insert(conns, s:Connect(handler()))
+			elseif r <= 13 then
+				table.insert(conns, s:Once(handler()))
+			elseif r <= 20 then
+				if #conns > 0 then
+					conns[rand(#conns)]:Disconnect()
+				end
+			elseif r <= 28 then
+				s:Fire(rand(100), nil)
+			elseif r <= 30 then
+				s:FireDeferred(rand(100))
+			elseif r == 31 then
+				s:DisconnectAll()
+				add("all", #S.warnings)
+			elseif r <= 34 then
+				id += 1
+				local me = id
+				task.spawn(function()
+					add("waited", me, tostring((s:Wait())))
+				end)
+			elseif r <= 38 then
+				if #yielded > 0 then
+					local thread = table.remove(yielded, rand(#yielded))
+					if coroutine.status(thread) == "suspended" then
+						task.spawn(thread, rand(100))
+					end
+				end
+			else
+				H.flush()
+			end
+			add("n", #s:GetConnections())
+		end
+		for _ = 1, 300 do
+			op()
+			if #log > 3000 then
+				break
+			end
+		end
+		H.flush()
+		for _, conn in conns do
+			add(tostring(conn.Connected))
+		end
+		for _, err in H.takeErrors() do
+			add(string.split(err, "\n")[1]) -- message only: traceback line numbers may differ
+		end
+		return table.concat(log, "\n")
+	end
+	local upstream = fresh("test/upstream.luau")
+	for block = 0, 9 do
+		test(`differential/{block * 50 + 1}-{block * 50 + 50}`, function()
+			for seed = block * 50 + 1, block * 50 + 50 do
+				if run(Signal, seed) ~= run(upstream, seed) then
+					error(`seed {seed} differs from upstream 2.0.3`)
+				end
+			end
+		end)
+	end
 end
 
 H.finish("test/tests.json")
