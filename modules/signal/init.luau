@@ -361,6 +361,15 @@ function Signal:FireDeferred(...)
 	end
 end
 
+-- Runs when a waiting thread continues. If something other than the signal resumed it
+-- (a timeout, for example), the leftover registration would later resume or cancel
+-- whatever the thread is doing by then.
+local function finishWait(connection, yieldedThreads, thread, ...)
+	connection:Disconnect()
+	yieldedThreads[thread] = nil
+	return ...
+end
+
 --[=[
 	@return ... any
 	@yields
@@ -383,10 +392,17 @@ function Signal:Wait()
 		rawset(self, "_yieldedThreads", yieldedThreads)
 	end
 
+	-- Raises Luau's own "attempt to yield" error before anything is registered.
+	if not coroutine.isyieldable() then
+		coroutine.yield()
+	end
+
 	local thread = coroutine.running()
 	yieldedThreads[thread] = true
 
-	self:Once(function(...)
+	local connection
+	connection = self:Connect(function(...)
+		connection:Disconnect()
 		yieldedThreads[thread] = nil
 
 		if coroutine.status(thread) == "suspended" then
@@ -394,7 +410,7 @@ function Signal:Wait()
 		end
 	end)
 
-	return coroutine.yield()
+	return finishWait(connection, yieldedThreads, thread, coroutine.yield())
 end
 
 --[=[

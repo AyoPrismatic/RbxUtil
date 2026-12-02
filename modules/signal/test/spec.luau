@@ -679,7 +679,7 @@ test("bug/cancelled-idle-runner-keeps-fire-working", function()
 	eq(n, 2)
 end)
 
-known("bug/wait-resumed-elsewhere-does-not-kill-the-runner", "upstream bug: stale Wait entry is cancelled by DisconnectAll", function()
+test("bug/wait-resumed-elsewhere-does-not-kill-the-runner", function()
 	local Fresh = fresh()
 	local waited, s, thread = Fresh.new(), Fresh.new(), nil
 	s:Connect(function()
@@ -699,7 +699,7 @@ known("bug/wait-resumed-elsewhere-does-not-kill-the-runner", "upstream bug: stal
 	eq(n, 1)
 end)
 
-known("bug/wait-resumed-elsewhere-is-not-resumed-again", "upstream bug: the old Wait connection resumes an unrelated yield", function()
+test("bug/wait-resumed-elsewhere-is-not-resumed-again", function()
 	local a, b, got = Signal.new(), Signal.new(), {}
 	local thread = task.spawn(function()
 		table.insert(got, (a:Wait()))
@@ -711,6 +711,19 @@ known("bug/wait-resumed-elsewhere-is-not-resumed-again", "upstream bug: the old 
 	eq(#a:GetConnections(), 0)
 	b:Fire("real")
 	deepEq(got, { "timeout", "real" })
+end)
+
+test("bug/failed-wait-leaves-no-connection", function()
+	local s = Signal.new()
+	throws(function()
+		table.sort({ 2, 1 }, function()
+			s:Wait()
+			return false
+		end)
+	end, "attempt to yield across metamethod/C%-call boundary")
+	eq(#s:GetConnections(), 0)
+	s:Destroy()
+	eq(#H.scheduler.warnings, 0)
 end)
 
 test("bug/runner-does-not-pin-its-first-call", function()
