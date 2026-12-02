@@ -151,8 +151,6 @@ function Signal.new<T...>(): Signal<T...>
 	-- before the first connection.
 	local self = setmetatable({
 		_next = false,
-		_proxyHandler = nil,
-		_yieldedThreads = nil,
 	}, Signal)
 
 	return self
