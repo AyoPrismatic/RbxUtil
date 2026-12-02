@@ -282,6 +282,54 @@ test("fire/handler-runs-off-the-firing-thread", function()
 	eq(same, false)
 end)
 
+test("fire/mixed-yield-error-return-each-called-once", function()
+	-- Every position of a yielding and an erroring handler among five.
+	for y = 1, 5 do
+		for e = 1, 5 do
+			local s, log, parked = Signal.new(), {}, nil
+			for i = 5, 1, -1 do
+				s:Connect(function(v)
+					table.insert(log, `{i}{v}`)
+					if i == y then
+						parked = coroutine.running()
+						coroutine.yield()
+						table.insert(log, "y")
+					end
+					if i == e then
+						error("boom")
+					end
+				end)
+			end
+			s:Fire("a")
+			eq(table.concat(log), "1a2a3a4a5a")
+			task.spawn(parked)
+			eq(table.concat(log), "1a2a3a4a5ay")
+			s:Fire("b")
+			eq(table.concat(log), "1a2a3a4a5ay1b2b3b4b5b")
+			task.spawn(parked)
+			eq(#H.takeErrors(), 2)
+		end
+	end
+end)
+
+test("fire/parked-handler-does-not-steal-a-later-fire", function()
+	local s, log, parked = Signal.new(), {}, {}
+	s:Connect(function(v)
+		table.insert(log, "last" .. v)
+	end)
+	s:Connect(function(v)
+		table.insert(parked, coroutine.running())
+		coroutine.yield()
+		table.insert(log, "done" .. v)
+	end)
+	s:Fire(1)
+	s:Fire(2)
+	task.spawn(parked[2])
+	task.spawn(parked[1])
+	s:Fire(3)
+	deepEq(log, { "last1", "last2", "done2", "done1", "last3" })
+end)
+
 -- Disconnect ------------------------------------------------------------------
 
 test("disconnect/idempotent", function()

@@ -1,5 +1,5 @@
 {
-	"passed": 94,
+	"passed": 96,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -36,6 +36,8 @@
 		{"id": "fire/handler-thread-cancelled", "status": "pass"},
 		{"id": "fire/reuses-runner-thread", "status": "pass"},
 		{"id": "fire/handler-runs-off-the-firing-thread", "status": "pass"},
+		{"id": "fire/mixed-yield-error-return-each-called-once", "status": "pass"},
+		{"id": "fire/parked-handler-does-not-steal-a-later-fire", "status": "pass"},
 		{"id": "disconnect/idempotent", "status": "pass"},
 		{"id": "disconnect/head-middle-tail", "status": "pass"},
 		{"id": "disconnect/all-marks-and-empties", "status": "pass"},

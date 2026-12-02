@@ -33,29 +33,43 @@ export type Signal<T...> = {
 	Wait: (self: Signal<T...>) -> T...,
 }
 
--- The currently idle thread to run the next handler on
-local freeRunnerThread = nil
+-- A runner is a reusable thread that calls handlers. `resumeAt` is the connection
+-- Fire must continue from if the handler being called yields or errors.
+type Runner = { thread: thread, resumeAt: any }
 
--- Function which acquires the currently idle handler runner thread, runs the
--- function fn on it, and then releases the thread, returning it to being the
--- currently idle one.
--- If there was a currently idle runner thread already, that's okay, that old
--- one will just get thrown and eventually GCed.
-local function acquireRunnerThreadAndCallEventHandler(fn, ...)
-	local acquiredRunnerThread = freeRunnerThread
-	freeRunnerThread = nil
-	fn(...)
-	-- The handler finished running, this runner thread is free again.
-	freeRunnerThread = acquiredRunnerThread
+-- The currently idle runner.
+local freeRunner: Runner? = nil
+
+-- Calls the handlers from `item` on, all on this runner's thread. A handler that yields
+-- or errors leaves `resumeAt` set, and Fire carries on from there with another runner;
+-- when the yielded handler finishes later, this runner must not walk on.
+-- If there is an idle runner already when this one finishes, that's okay, that old one
+-- will just get thrown and eventually GCed.
+local function callHandlers(runner, item, ...)
+	repeat
+		local next = item._next
+		if item.Connected then
+			if next then
+				runner.resumeAt = next
+				item._fn(...)
+				if not runner.resumeAt then
+					break
+				end
+				runner.resumeAt = false
+			else
+				item._fn(...)
+			end
+		end
+		item = next
+	until not item
+	freeRunner = runner
 end
 
--- Coroutine runner that we create coroutines of. The coroutine can be
--- repeatedly resumed with functions to run followed by the argument to run
--- them with. It takes no arguments itself: varargs would stay on its stack and
+-- Only the runner itself is passed in here: other varargs would stay on the stack and
 -- keep the first handler and its arguments alive for as long as the runner.
-local function runEventHandlerInFreeThread()
+local function runnerLoop(runner)
 	while true do
-		acquireRunnerThreadAndCallEventHandler(coroutine.yield())
+		callHandlers(runner, coroutine.yield())
 	end
 end
 
@@ -318,16 +332,17 @@ end
 function Signal:Fire(...)
 	local item = self._next
 	while item do
-		if item.Connected then
-			-- The idle runner may have been cancelled by a handler that kept
-			-- `coroutine.running()`, so check that it can still be resumed.
-			if not freeRunnerThread or coroutine.status(freeRunnerThread) ~= "suspended" then
-				freeRunnerThread = coroutine.create(runEventHandlerInFreeThread)
-				coroutine.resume(freeRunnerThread)
-			end
-			task.spawn(freeRunnerThread, item._fn, ...)
+		local runner = freeRunner
+		freeRunner = nil
+		-- The idle runner may have been cancelled by a handler that kept
+		-- `coroutine.running()`, so check that it can still be resumed.
+		if not runner or coroutine.status(runner.thread) ~= "suspended" then
+			runner = { thread = coroutine.create(runnerLoop), resumeAt = false }
+			coroutine.resume(runner.thread, runner)
 		end
-		item = item._next
+		task.spawn(runner.thread, item, ...)
+		item = runner.resumeAt
+		runner.resumeAt = false
 	end
 end
 
