@@ -1,0 +1,658 @@
+--!nocheck
+-- Signal spec. Run from modules/signal: `lune run test/spec` (optional arg: id filter).
+-- Section 1 runs the upstream suite (../init.test.luau) through the repo's own
+-- ci/Test.luau; the rest covers the public API, ordering, re-entrancy, errors and a
+-- seeded fuzz against a plain-table model. Results by id go to test/tests.json.
+
+local fs = require("@lune/fs")
+local H = require("./harness")
+local test, eq, deepEq, throws = H.test, H.eq, H.deepEq, H.throws
+local task = H.task
+
+local runner = H.instance("Folder", "TestRunner", H.services.ServerScriptService)
+local testLib = H.module("Test", runner, fs.readFile("../../ci/Test.luau"))
+local modules = H.instance("Folder", "Modules", H.services.ReplicatedStorage)
+local node = H.module("signal", modules, fs.readFile("init.luau"))
+H.module("init.test", node, fs.readFile("init.test.luau"))
+
+local Signal = H.require(node)
+
+-- Upstream suite --------------------------------------------------------------
+
+do
+	local output
+	test("upstream/suite-runs", function()
+		output = H.require(testLib).run({ modules }).Output
+	end)
+	local lines, group = {}, nil
+	for _, line in string.split(output or "", "\n") do
+		local mark, name = string.match(line, "^        %[(.-)%] (.+)$")
+		if name then
+			table.insert(lines, { name = `{group}/{name}`, ok = mark ~= "x" })
+		else
+			group = string.match(line, "^    %[.-%] (.+)$") or group
+		end
+	end
+	table.sort(lines, function(a, b)
+		return a.name < b.name
+	end)
+	for _, line in lines do
+		test("upstream/" .. line.name, function()
+			eq(line.ok, true, output)
+		end)
+	end
+	test("upstream/count", function()
+		eq(#lines, 12)
+	end)
+end
+
+-- Helpers ---------------------------------------------------------------------
+
+local function recorder()
+	local log = {}
+	return log, function(tag)
+		return function(...)
+			table.insert(log, { tag, ... })
+		end
+	end
+end
+
+local function tags(log)
+	local out = {}
+	for _, entry in log do
+		table.insert(out, entry[1])
+	end
+	return table.concat(out)
+end
+
+-- Module and strictness -------------------------------------------------------
+
+test("module/exports", function()
+	eq(table.isfrozen(Signal), true)
+	local keys = {}
+	for key in Signal do
+		table.insert(keys, key)
+	end
+	table.sort(keys)
+	deepEq(keys, { "Is", "Wrap", "new" })
+end)
+
+test("module/is", function()
+	eq(Signal.Is(Signal.new()), true)
+	for _, value in { {}, 1, "x", true, setmetatable({}, {}) } do
+		eq(Signal.Is(value), false)
+	end
+	eq(Signal.Is(nil), false)
+end)
+
+test("strict/signal-get", function()
+	throws(function()
+		return Signal.new().Nope
+	end, "Attempt to get Signal::Nope %(not a valid member%)")
+end)
+
+test("strict/connection-get", function()
+	throws(function()
+		return Signal.new():Connect(function() end).Nope
+	end, "Attempt to get Connection::Nope %(not a valid member%)")
+end)
+
+test("strict/class-set", function()
+	throws(function()
+		getmetatable(Signal.new()).Nope = 1
+	end, "Attempt to set Signal::Nope %(not a valid member%)")
+	throws(function()
+		getmetatable(Signal.new():Connect(function() end)).Nope = 1
+	end, "Attempt to set Connection::Nope %(not a valid member%)")
+end)
+
+-- Connect / Fire --------------------------------------------------------------
+
+test("fire/no-listeners", function()
+	Signal.new():Fire(1, 2)
+end)
+
+test("fire/newest-first", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	s:Connect(rec("b"))
+	s:Connect(rec("c"))
+	s:Fire()
+	eq(tags(log), "cba")
+end)
+
+test("fire/args-with-nils", function()
+	local s, n, got = Signal.new(), nil, nil
+	s:Connect(function(...)
+		n, got = select("#", ...), { ... }
+	end)
+	s:Fire(nil, 2, nil, nil)
+	eq(n, 4)
+	eq(got[2], 2)
+end)
+
+test("fire/returns-nothing", function()
+	eq(select("#", Signal.new():Fire(1)), 0)
+end)
+
+test("fire/same-function-twice", function()
+	local s, n = Signal.new(), 0
+	local function fn()
+		n += 1
+	end
+	local a = s:Connect(fn)
+	s:Connect(fn)
+	s:Fire()
+	eq(n, 2)
+	a:Disconnect()
+	s:Fire()
+	eq(n, 3)
+end)
+
+test("fire/connect-during-fire-not-called", function()
+	local s, n = Signal.new(), 0
+	s:Connect(function()
+		s:Connect(function()
+			n += 1
+		end)
+	end)
+	s:Fire()
+	eq(n, 0)
+	s:Fire()
+	eq(n, 1)
+end)
+
+test("fire/disconnect-other-during-fire", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	local a = s:Connect(rec("a"))
+	s:Connect(function()
+		a:Disconnect()
+	end)
+	s:Fire()
+	eq(#log, 0)
+end)
+
+test("fire/disconnect-self-and-next-during-fire", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	local b = s:Connect(rec("b"))
+	local c
+	c = s:Connect(function()
+		c:Disconnect()
+		b:Disconnect()
+	end)
+	s:Fire()
+	eq(tags(log), "a")
+	eq(#s:GetConnections(), 1)
+end)
+
+test("fire/nested", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	local depth = 0
+	s:Connect(rec("a"))
+	s:Connect(function(x)
+		depth += 1
+		if depth < 3 then
+			s:Fire(x + 1)
+		end
+	end)
+	s:Fire(1)
+	deepEq(log, { { "a", 3 }, { "a", 2 }, { "a", 1 } })
+end)
+
+test("fire/yielding-handler", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(function(x)
+		task.wait(1)
+		rec("slow")(x)
+	end)
+	s:Connect(rec("fast"))
+	s:Fire(1)
+	s:Fire(2)
+	deepEq(log, { { "fast", 1 }, { "fast", 2 } })
+	task.wait(2)
+	deepEq(log, { { "fast", 1 }, { "fast", 2 }, { "slow", 1 }, { "slow", 2 } })
+	-- The runner threads freed after the yield must still be usable.
+	s:Fire(3)
+	eq(#log, 5)
+end)
+
+test("fire/erroring-handler-is-isolated", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	s:Connect(function()
+		error("boom")
+	end)
+	s:Connect(rec("c"))
+	s:Fire()
+	s:Fire()
+	eq(tags(log), "caca")
+	local errors = H.takeErrors()
+	eq(#errors, 2)
+	eq(string.find(errors[1], "boom") ~= nil, true)
+end)
+
+test("fire/handler-thread-cancelled", function()
+	local s, n = Signal.new(), 0
+	s:Connect(function()
+		local thread = coroutine.running()
+		task.defer(function()
+			task.cancel(thread)
+		end)
+		coroutine.yield()
+	end)
+	s:Connect(function()
+		n += 1
+	end)
+	s:Fire()
+	task.wait()
+	s:Fire()
+	task.wait()
+	eq(n, 2)
+end)
+
+test("fire/reuses-runner-thread", function()
+	local s, threads = Signal.new(), {}
+	s:Connect(function()
+		threads[coroutine.running()] = true
+	end)
+	for _ = 1, 10 do
+		s:Fire()
+	end
+	local n = 0
+	for _ in threads do
+		n += 1
+	end
+	eq(n, 1)
+end)
+
+test("fire/handler-runs-off-the-firing-thread", function()
+	local s, same = Signal.new(), nil
+	local firing = coroutine.running()
+	s:Connect(function()
+		same = coroutine.running() == firing
+	end)
+	s:Fire()
+	eq(same, false)
+end)
+
+-- Disconnect ------------------------------------------------------------------
+
+test("disconnect/idempotent", function()
+	local s = Signal.new()
+	local a, b = s:Connect(function() end), s:Connect(function() end)
+	a:Disconnect()
+	a:Disconnect()
+	a:Destroy()
+	eq(a.Connected, false)
+	eq(b.Connected, true)
+	eq(#s:GetConnections(), 1)
+end)
+
+test("disconnect/head-middle-tail", function()
+	for drop = 1, 3 do
+		local s = Signal.new()
+		local log, rec = recorder()
+		local conns = { s:Connect(rec("1")), s:Connect(rec("2")), s:Connect(rec("3")) }
+		conns[drop]:Disconnect()
+		s:Fire()
+		eq(tags(log), (string.gsub("321", tostring(drop), "")))
+	end
+end)
+
+test("disconnect/all-marks-and-empties", function()
+	local s, n = Signal.new(), 0
+	local function count()
+		n += 1
+	end
+	local a, b = s:Connect(count), s:Once(count)
+	s:DisconnectAll()
+	s:Fire()
+	eq(n, 0)
+	eq(a.Connected, false)
+	eq(b.Connected, false)
+	a:Disconnect()
+	eq(#s:GetConnections(), 0)
+	s:Connect(count)
+	s:Fire()
+	eq(n, 1)
+end)
+
+test("disconnect/all-during-fire", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	s:Connect(function()
+		s:DisconnectAll()
+	end)
+	s:Fire()
+	eq(#log, 0)
+end)
+
+test("disconnect/old-connection-after-all-leaves-new-ones", function()
+	local s, n = Signal.new(), 0
+	local old = s:Connect(function() end)
+	s:DisconnectAll()
+	s:Connect(function()
+		n += 1
+	end)
+	old:Disconnect()
+	s:Fire()
+	eq(n, 1)
+end)
+
+test("getconnections/order-and-copy", function()
+	local s = Signal.new()
+	deepEq(s:GetConnections(), {})
+	local a, b = s:Connect(function() end), s:Connect(function() end)
+	local list = s:GetConnections()
+	eq(#list, 2)
+	eq(list[1], b)
+	eq(list[2], a)
+	table.clear(list)
+	eq(#s:GetConnections(), 2)
+end)
+
+-- Once ------------------------------------------------------------------------
+
+test("once/fires-once-with-args", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	local c = s:Once(rec("a"))
+	eq(c.Connected, true)
+	s:Fire(1, 2)
+	s:Fire(3)
+	deepEq(log, { { "a", 1, 2 } })
+	eq(c.Connected, false)
+end)
+
+test("once/already-disconnected-inside-handler", function()
+	local s, connected = Signal.new(), nil
+	local c
+	c = s:Once(function()
+		connected = c.Connected
+	end)
+	s:Fire()
+	eq(connected, false)
+end)
+
+test("once/nested-fire-does-not-repeat", function()
+	local s, n = Signal.new(), 0
+	s:Once(function()
+		n += 1
+		s:Fire()
+	end)
+	s:Fire()
+	eq(n, 1)
+end)
+
+test("once/disconnect-before-fire", function()
+	local s, n = Signal.new(), 0
+	s:Once(function()
+		n += 1
+	end):Disconnect()
+	s:Fire()
+	eq(n, 0)
+end)
+
+test("once/two-deferred-fires", function()
+	local s, n = Signal.new(), 0
+	s:Once(function()
+		n += 1
+	end)
+	s:FireDeferred()
+	s:FireDeferred()
+	task.wait()
+	eq(n, 1)
+end)
+
+-- FireDeferred ----------------------------------------------------------------
+
+test("deferred/runs-later-in-order", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	s:Connect(rec("b"))
+	s:FireDeferred(1, nil, 3)
+	eq(#log, 0)
+	task.wait()
+	eq(tags(log), "ba")
+	eq(log[1][4], 3)
+end)
+
+test("deferred/disconnected-before-run", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	local a = s:Connect(rec("a"))
+	s:FireDeferred()
+	a:Disconnect()
+	task.wait()
+	eq(#log, 0)
+end)
+
+test("deferred/connected-after-fire-not-called", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:FireDeferred()
+	s:Connect(rec("a"))
+	task.wait()
+	eq(#log, 0)
+end)
+
+test("deferred/error-is-isolated", function()
+	local s, n = Signal.new(), 0
+	s:Connect(function()
+		n += 1
+	end)
+	s:Connect(function()
+		error("boom")
+	end)
+	s:FireDeferred()
+	task.wait()
+	eq(n, 1)
+	eq(#H.takeErrors(), 1)
+end)
+
+-- Wait ------------------------------------------------------------------------
+
+test("wait/returns-args-with-nils", function()
+	local s = Signal.new()
+	task.delay(0.1, function()
+		s:Fire(nil, 2, nil)
+	end)
+	local packed = table.pack(s:Wait())
+	eq(packed.n, 3)
+	eq(packed[2], 2)
+	eq(#s:GetConnections(), 0)
+end)
+
+test("wait/several-waiters-newest-first", function()
+	local s, order = Signal.new(), {}
+	for i = 1, 3 do
+		task.spawn(function()
+			s:Wait()
+			table.insert(order, i)
+		end)
+	end
+	s:Fire()
+	deepEq(order, { 3, 2, 1 })
+end)
+
+test("wait/rewait-inside-fire-waits-for-next-fire", function()
+	local s, got = Signal.new(), {}
+	task.spawn(function()
+		while true do
+			table.insert(got, (s:Wait()))
+		end
+	end)
+	s:Fire(1)
+	s:Fire(2)
+	deepEq(got, { 1, 2 })
+end)
+
+test("wait/disconnect-all-cancels-and-warns", function()
+	local s, resumed = Signal.new(), false
+	local thread = task.spawn(function()
+		s:Wait()
+		resumed = true
+	end)
+	s:DisconnectAll()
+	eq(coroutine.status(thread), "dead")
+	eq(resumed, false)
+	eq(#H.scheduler.warnings, 1)
+	eq(string.find(H.scheduler.warnings[1], "signal disconnected; yielded thread cancelled", 1, true) ~= nil, true)
+	s:Fire()
+end)
+
+test("wait/disconnect-all-cancels-every-waiter", function()
+	local s, threads = Signal.new(), {}
+	for i = 1, 5 do
+		threads[i] = task.spawn(function()
+			s:Wait()
+		end)
+	end
+	s:Destroy()
+	for _, thread in threads do
+		eq(coroutine.status(thread), "dead")
+	end
+	eq(#H.scheduler.warnings, 5)
+end)
+
+test("wait/normal-return-does-not-warn-on-destroy", function()
+	local s = Signal.new()
+	task.defer(function()
+		s:Fire()
+	end)
+	s:Wait()
+	s:Destroy()
+	eq(#H.scheduler.warnings, 0)
+end)
+
+test("wait/waiter-cancelled-elsewhere", function()
+	local s = Signal.new()
+	local thread = task.spawn(function()
+		s:Wait()
+	end)
+	task.cancel(thread)
+	s:Fire()
+	s:DisconnectAll()
+	eq(#H.scheduler.warnings, 0)
+end)
+
+test("wait/deferred", function()
+	local s, got = Signal.new(), nil
+	task.spawn(function()
+		got = s:Wait()
+	end)
+	s:FireDeferred(5)
+	eq(got, nil)
+	task.wait()
+	eq(got, 5)
+end)
+
+-- Wrap / Destroy --------------------------------------------------------------
+
+test("wrap/forwards-and-destroy-disconnects", function()
+	local engine, n = H.signal(), nil
+	local s = Signal.Wrap(engine)
+	s:Connect(function(...)
+		n = select("#", ...)
+	end)
+	H.fire(engine, 1, nil, nil)
+	eq(n, 3)
+	n = nil
+	s:Destroy()
+	H.fire(engine, 1)
+	eq(n, nil)
+	eq(#engine.list, 0)
+	s:Destroy()
+end)
+
+test("wrap/rejects-non-signals", function()
+	throws(function()
+		Signal.Wrap({})
+	end, "Argument #1 to Signal.Wrap must be a RBXScriptSignal; got table")
+	throws(function()
+		Signal.Wrap(Signal.new())
+	end, "must be a RBXScriptSignal")
+end)
+
+test("destroy/usable-afterwards", function()
+	local s, n = Signal.new(), 0
+	s:Destroy()
+	s:Connect(function()
+		n += 1
+	end)
+	s:Fire()
+	eq(n, 1)
+end)
+
+-- Fuzz ------------------------------------------------------------------------
+
+-- Random connect/once/disconnect/fire/disconnectAll checked against a plain array
+-- model of the documented order (newest handler first) after every operation.
+for seed = 1, 20 do
+	test(`fuzz/{seed}`, function()
+		local x = seed * 7919
+		local function rand(n)
+			x = (x * 1103515245 + 12345) % 2147483648
+			return (x // 65536) % n + 1
+		end
+		local s = Signal.new()
+		local model, log, want = {}, {}, {}
+		local id = 0
+		local function connect(once)
+			id += 1
+			local entry = { id = id, once = once }
+			local function fn(v)
+				table.insert(log, `{entry.id}:{v}`)
+			end
+			entry.conn = if once then s:Once(fn) else s:Connect(fn)
+			table.insert(model, 1, entry)
+		end
+		for op = 1, 600 do
+			local r = rand(10)
+			if r <= 3 then
+				connect(false)
+			elseif r == 4 then
+				connect(true)
+			elseif r <= 6 and #model > 0 then
+				table.remove(model, rand(#model)).conn:Disconnect()
+			elseif r == 7 and rand(20) == 1 then
+				s:DisconnectAll()
+				for _, entry in model do
+					eq(entry.conn.Connected, false)
+				end
+				table.clear(model)
+			else
+				for i = #model, 1, -1 do
+					table.insert(want, #want + 1, model[#model - i + 1])
+				end
+				for i = #want - #model + 1, #want do
+					want[i] = `{want[i].id}:{op}`
+				end
+				for i = #model, 1, -1 do
+					if model[i].once then
+						table.remove(model, i)
+					end
+				end
+				s:Fire(op)
+			end
+			local conns = s:GetConnections()
+			eq(#conns, #model)
+			for i, entry in model do
+				eq(conns[i], entry.conn)
+				eq(conns[i].Connected, true)
+			end
+		end
+		deepEq(log, want)
+	end)
+end
+
+H.finish("test/tests.json")
