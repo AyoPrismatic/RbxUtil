@@ -134,8 +134,8 @@ end
 --[=[
 	Creates a RemoteFunction with `name` and parents it inside of `parent`.
 	
-	If the `parent` argument is not included or is `nil`, then it defaults to the parent of
-	this TypedRemote ModuleScript.
+	If the `parent` argument is not included or is `nil`, then it defaults to this
+	TypedRemote ModuleScript.
 ]=]
 function TypedRemote.func<T..., R...>(name: string, parent: Instance?): Function<T..., R...>
 	local rf: RemoteFunction
@@ -153,8 +153,8 @@ end
 --[=[
 	Creates a RemoteEvent with `name` and parents it inside of `parent`.
 	
-	If the `parent` argument is not included or is `nil`, then it defaults to the parent of
-	this TypedRemote ModuleScript.
+	If the `parent` argument is not included or is `nil`, then it defaults to this
+	TypedRemote ModuleScript.
 ]=]
 function TypedRemote.event<T...>(name: string, parent: Instance?): Event<T...>
 	local re: RemoteEvent
@@ -172,8 +172,8 @@ end
 --[=[
 	Creates an UnreliableRemoteEvent with `name` and parents it inside of `parent`.
 	
-	If the `parent` argument is not included or is `nil`, then it defaults to the parent of
-	this TypedRemote ModuleScript.
+	If the `parent` argument is not included or is `nil`, then it defaults to this
+	TypedRemote ModuleScript.
 ]=]
 function TypedRemote.unreliableEvent<T...>(name: string, parent: Instance?): UnreliableEvent<T...>
 	local ure: UnreliableRemoteEvent
