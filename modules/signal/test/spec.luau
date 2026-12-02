@@ -774,6 +774,30 @@ test("bug/failed-wait-leaves-no-connection", function()
 	eq(#H.scheduler.warnings, 0)
 end)
 
+-- A held, disconnected handle must not keep the handler or the signal alive.
+test("bug/dead-connection-does-not-pin-handler-or-signal", function()
+	for _, how in { "Disconnect", "DisconnectAll" } do
+		local weak = setmetatable({}, { __mode = "k" })
+		local held
+		do
+			local s, captured = Signal.new(), {}
+			weak[captured], weak[s] = "captured", "signal"
+			held = s:Connect(function()
+				return captured
+			end)
+			if how == "Disconnect" then
+				held:Disconnect()
+			else
+				s:DisconnectAll()
+			end
+		end
+		H.collect()
+		H.collect()
+		eq(select(2, next(weak)), nil, how)
+		eq(held.Connected, false)
+	end
+end)
+
 test("bug/runner-does-not-pin-its-first-call", function()
 	local Fresh = fresh()
 	local weak = setmetatable({}, { __mode = "k" })

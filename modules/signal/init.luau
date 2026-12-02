@@ -105,10 +105,11 @@ function Connection:Disconnect()
 	end
 	self.Connected = false
 
-	-- Unhook the node, but DON'T clear it. That way any fire calls that are
+	-- Unhook the node, but DON'T clear `_next`. That way any fire calls that are
 	-- currently sitting on this node will be able to iterate forwards off of
 	-- it, but any subsequent fire calls will not hit it, and it will be GCed
-	-- when no more fire calls are sitting on it.
+	-- when no more fire calls are sitting on it. The handler is let go of, since
+	-- nothing reads `_fn` without checking `Connected` first.
 	-- `_prev` is the newer connection, or the signal itself for the head.
 	local prev, next = self._prev, self._next
 	prev._next = next
@@ -116,6 +117,7 @@ function Connection:Disconnect()
 		next._prev = prev
 	end
 	self._prev = false
+	self._fn = false
 end
 
 Connection.Destroy = Connection.Disconnect
@@ -305,6 +307,7 @@ function Signal:DisconnectAll()
 	while item do
 		item.Connected = false
 		item._prev = false
+		item._fn = false
 		item = item._next
 	end
 	self._next = false
@@ -445,6 +448,7 @@ function Signal:Destroy()
 	local proxyHandler = rawget(self, "_proxyHandler")
 	if proxyHandler then
 		proxyHandler:Disconnect()
+		rawset(self, "_proxyHandler", nil)
 	end
 end
 

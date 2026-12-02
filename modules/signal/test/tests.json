@@ -1,5 +1,5 @@
 {
-	"passed": 96,
+	"passed": 97,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -88,6 +88,7 @@
 		{"id": "bug/wait-resumed-elsewhere-does-not-kill-the-runner", "status": "pass"},
 		{"id": "bug/wait-resumed-elsewhere-is-not-resumed-again", "status": "pass"},
 		{"id": "bug/failed-wait-leaves-no-connection", "status": "pass"},
+		{"id": "bug/dead-connection-does-not-pin-handler-or-signal", "status": "pass"},
 		{"id": "bug/runner-does-not-pin-its-first-call", "status": "pass"},
 		{"id": "differential/1-50", "status": "pass"},
 		{"id": "differential/51-100", "status": "pass"},
