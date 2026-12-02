@@ -764,6 +764,10 @@ function H.known(id, reason, fn)
 		return
 	end
 	local failure = runTest(fn)
+	-- A hang is never an accepted repro: it usually means the test itself is broken.
+	if failure and string.find(failure, "^test never finished") then
+		return record(id, "fail", failure)
+	end
 	record(
 		id,
 		if failure then "known_failure" else "fail",

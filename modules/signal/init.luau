@@ -51,9 +51,9 @@ end
 
 -- Coroutine runner that we create coroutines of. The coroutine can be
 -- repeatedly resumed with functions to run followed by the argument to run
--- them with.
-local function runEventHandlerInFreeThread(...)
-	acquireRunnerThreadAndCallEventHandler(...)
+-- them with. It takes no arguments itself: varargs would stay on its stack and
+-- keep the first handler and its arguments alive for as long as the runner.
+local function runEventHandlerInFreeThread()
 	while true do
 		acquireRunnerThreadAndCallEventHandler(coroutine.yield())
 	end
@@ -328,8 +328,11 @@ function Signal:Fire(...)
 	local item = self._handlerListHead
 	while item do
 		if item.Connected then
-			if not freeRunnerThread then
+			-- The idle runner may have been cancelled by a handler that kept
+			-- `coroutine.running()`, so check that it can still be resumed.
+			if not freeRunnerThread or coroutine.status(freeRunnerThread) ~= "suspended" then
 				freeRunnerThread = coroutine.create(runEventHandlerInFreeThread)
+				coroutine.resume(freeRunnerThread)
 			end
 			task.spawn(freeRunnerThread, item._fn, ...)
 		end

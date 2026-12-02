@@ -657,11 +657,12 @@ end
 
 -- Runner and Wait bugs found in upstream 2.0.3 -----------------------------------
 
-local function fresh(path)
-	return H.require(H.module("signal", nil, fs.readFile(path or "init.luau")))
+local source, upstreamSource = fs.readFile("init.luau"), fs.readFile("test/upstream.luau")
+local function fresh(text)
+	return H.require(H.module("signal", nil, text or source))
 end
 
-known("bug/cancelled-idle-runner-keeps-fire-working", "upstream bug: dead thread stays cached as the free runner", function()
+test("bug/cancelled-idle-runner-keeps-fire-working", function()
 	local Fresh = fresh()
 	local s, thread = Fresh.new(), nil
 	s:Connect(function()
@@ -712,7 +713,7 @@ known("bug/wait-resumed-elsewhere-is-not-resumed-again", "upstream bug: the old 
 	deepEq(got, { "timeout", "real" })
 end)
 
-known("bug/runner-does-not-pin-its-first-call", "upstream bug: the runner's varargs keep the first handler and arguments alive", function()
+test("bug/runner-does-not-pin-its-first-call", function()
 	local Fresh = fresh()
 	local weak = setmetatable({}, { __mode = "k" })
 	do
@@ -819,7 +820,7 @@ do
 		end
 		return table.concat(log, "\n")
 	end
-	local upstream = fresh("test/upstream.luau")
+	local upstream = fresh(upstreamSource)
 	for block = 0, 9 do
 		test(`differential/{block * 50 + 1}-{block * 50 + 50}`, function()
 			for seed = block * 50 + 1, block * 50 + 50 do
