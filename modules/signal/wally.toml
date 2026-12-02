@@ -1,9 +1,10 @@
 [package]
-name = "sleitnick/signal"
-description = "Signal class"
-version = "2.0.3"
+name = "ayoprismatic/signal"
+description = "AI-improved fork of Signal (sleitnick/signal), a Signal class. Changes were made with AI assistance; not affiliated with or endorsed by the upstream author."
+version = "1.0.0"
 license = "MIT"
-authors = ["Stephen Leitnick"]
+authors = ["Stephen Leitnick (original Signal)", "AyoPrismatic (fork, AI-assisted improvements)"]
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
-exclude = ["node_modules", "package.json", "**/*.ts"]
+include = ["init.luau", "wally.toml", "README.md", "CHANGELOG.md", "LICENSE.md"]
+exclude = ["**"]
