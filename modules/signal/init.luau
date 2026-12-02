@@ -311,13 +311,14 @@ function Signal:DisconnectAll()
 
 	local yieldedThreads = rawget(self, "_yieldedThreads")
 	if yieldedThreads then
+		-- Dropped, not cleared: a cleared table keeps its peak size and is walked every time.
+		rawset(self, "_yieldedThreads", nil)
 		for thread in yieldedThreads do
 			if coroutine.status(thread) == "suspended" then
 				warn(debug.traceback(thread, "signal disconnected; yielded thread cancelled", 2))
 				task.cancel(thread)
 			end
 		end
-		table.clear(self._yieldedThreads)
 	end
 end
 
