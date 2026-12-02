@@ -88,17 +88,13 @@ function Connection:Disconnect()
 	-- currently sitting on this node will be able to iterate forwards off of
 	-- it, but any subsequent fire calls will not hit it, and it will be GCed
 	-- when no more fire calls are sitting on it.
-	if self._signal._handlerListHead == self then
-		self._signal._handlerListHead = self._next
-	else
-		local prev = self._signal._handlerListHead
-		while prev and prev._next ~= self do
-			prev = prev._next
-		end
-		if prev then
-			prev._next = self._next
-		end
+	-- `_prev` is the newer connection, or the signal itself for the head.
+	local prev, next = self._prev, self._next
+	prev._next = next
+	if next then
+		next._prev = prev
 	end
+	self._prev = false
 end
 
 Connection.Destroy = Connection.Disconnect
@@ -151,8 +147,10 @@ Signal.__index = Signal
 	@return Signal
 ]=]
 function Signal.new<T...>(): Signal<T...>
+	-- `_next` is the head of the handler list, so the signal can act as the node
+	-- before the first connection.
 	local self = setmetatable({
-		_handlerListHead = false,
+		_next = false,
 		_proxyHandler = nil,
 		_yieldedThreads = nil,
 	}, Signal)
@@ -211,19 +209,18 @@ end
 	```
 ]=]
 function Signal:Connect(fn)
+	local head = self._next
 	local connection = setmetatable({
 		Connected = true,
-		_signal = self,
 		_fn = fn,
-		_next = false,
+		_next = head,
+		_prev = self,
 	}, Connection)
 
-	if self._handlerListHead then
-		connection._next = self._handlerListHead
-		self._handlerListHead = connection
-	else
-		self._handlerListHead = connection
+	if head then
+		head._prev = connection
 	end
+	self._next = connection
 
 	return connection
 end
@@ -272,7 +269,7 @@ end
 function Signal:GetConnections()
 	local items = {}
 
-	local item = self._handlerListHead
+	local item = self._next
 	while item do
 		table.insert(items, item)
 		item = item._next
@@ -290,12 +287,13 @@ end
 	```
 ]=]
 function Signal:DisconnectAll()
-	local item = self._handlerListHead
+	local item = self._next
 	while item do
 		item.Connected = false
+		item._prev = false
 		item = item._next
 	end
-	self._handlerListHead = false
+	self._next = false
 
 	local yieldedThreads = rawget(self, "_yieldedThreads")
 	if yieldedThreads then
@@ -325,7 +323,7 @@ end
 	```
 ]=]
 function Signal:Fire(...)
-	local item = self._handlerListHead
+	local item = self._next
 	while item do
 		if item.Connected then
 			-- The idle runner may have been cancelled by a handler that kept
@@ -349,7 +347,7 @@ end
 	```
 ]=]
 function Signal:FireDeferred(...)
-	local item = self._handlerListHead
+	local item = self._next
 	while item do
 		local conn = item
 		task.defer(function(...)
