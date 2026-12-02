@@ -53,8 +53,6 @@ export type Function<T... = (), R... = ()> = Instance & {
 	OnServerInvoke: (player: Player, T...) -> R...,
 }
 
-type CreatorFn<T> = (name: string) -> T
-
 const IS_SERVER = game:GetService("RunService"):IsServer()
 
 --[=[
@@ -68,8 +66,8 @@ const IS_SERVER = game:GetService("RunService"):IsServer()
 	const TypedRemote = require(ReplicatedStorage.Packages.TypedRemote)
 
 	-- Get the RF, RE and URE instance creators, which create RemoteFunctions/RemoteEvents/UnreliableRemoteEvents
-	-- within the given parent (the script by default):
-	const RF, RE, URE = TypedRemote.parent()
+	-- within the given parent (the TypedRemote module itself by default):
+	const RF, RE, URE = TypedRemote.parent(script)
 
 	-- Define network table:
 	return {
@@ -90,29 +88,36 @@ const IS_SERVER = game:GetService("RunService"):IsServer()
 	const Network = require(ReplicatedStorage.Network)
 
 	-- If you type this out, intellisense will help with what the function signature should be:
-	Network.MyEvent.OnClientEvent:Connect(function(player, str, num)
+	Network.MyEvent.OnClientEvent:Connect(function(str, num)
 		-- Foo
 	end)
 	```
 
-	In most cases, the `TypedRemote.parent()` function will be used to create the memoized
-	RemoteFunction and RemoteEvent builder functions. From there, call the given functions
-	with the desired name per remote.
+	In most cases, the `TypedRemote.parent()` function will be used to create the RemoteFunction,
+	RemoteEvent and UnreliableRemoteEvent builder functions, which are bound to the parent.
+	From there, call the given functions with the desired name per remote.
 
-	The `TypedRemote.func` and `TypedRemote.event` functions can also be used, but the
-	parent must be supplied to each call, hence the helpful `parent()` memoizer.
+	The `TypedRemote.func`, `TypedRemote.event` and `TypedRemote.unreliableEvent` functions can
+	also be used, but the parent must be supplied to each call.
+
+	:::caution
+	Nothing is cached: use each name once per parent. On the server, a second call with the same
+	name makes a second remote, and clients find only one of them. Studio's edit mode counts as the
+	server too, so requiring a network module from a plugin or the command bar adds real remotes to
+	the place.
+	:::
 ]=]
 const TypedRemote = {}
 
 --[=[
-	@return ((name: string) -> RemoteFunction, (name: string) -> RemoteEvent)
+	@return ((name: string) -> RemoteFunction, (name: string) -> RemoteEvent, (name: string) -> UnreliableRemoteEvent)
 
-	Creates a memoized version of the `func` and `event` functions that include the `parent`
-	in each call.
+	Creates versions of the `func`, `event` and `unreliableEvent` functions that are bound to
+	`parent`.
 
 	```lua
-	-- Create RF and RE functions that use the current script as the instance parent:
-	const RF, RE = TypedRemote.parent(script)
+	-- Create RF, RE and URE functions that use the current script as the instance parent:
+	const RF, RE, URE = TypedRemote.parent(script)
 
 	const remoteFunc = RF("RemoteFunc")
 	```

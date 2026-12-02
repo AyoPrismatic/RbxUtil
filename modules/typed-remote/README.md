@@ -11,4 +11,5 @@
 # TypedRemote
 
 Simple networking package that helps create typed RemoteEvents, UnreliableRemoteEvents and RemoteFunctions.
-See the [upstream documentation](https://sleitnick.github.io/RbxUtil/api/TypedRemote).
+See the [upstream documentation](https://sleitnick.github.io/RbxUtil/api/TypedRemote), with two corrections: a remote
+without a parent goes into the TypedRemote module itself, and client event handlers get no `player` argument.
