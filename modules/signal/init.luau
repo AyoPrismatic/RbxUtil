@@ -249,14 +249,9 @@ end
 ]=]
 function Signal:Once(fn)
 	local connection
-	local done = false
 
+	-- Fire and FireDeferred check `Connected` right before the call, so this runs once.
 	connection = self:Connect(function(...)
-		if done then
-			return
-		end
-
-		done = true
 		connection:Disconnect()
 		fn(...)
 	end)
