@@ -88,4 +88,22 @@ test("events-and-functions-work", function()
 	eq(client.func("Func", parent):InvokeServer(21), 42)
 end)
 
+test("bound/duplicate-names-and-replacement", function()
+	local parent = folder()
+	local creators, lookups = { server.parent(parent) }, { client.parent(parent) }
+	eq(#creators, 3)
+	for i, create in creators do
+		local name = `Same{i}`
+		local first = create(name)
+		eq(lookups[i](name), first)
+		local second = create(name)
+		eq(second ~= first, true, "second call makes a new remote")
+		eq(first.Parent, parent)
+		eq(second.Parent, parent)
+		-- which duplicate a client finds is not promised, so look again only once one is left
+		first:Destroy()
+		eq(lookups[i](name), second)
+	end
+end)
+
 H.finish("test/tests.json")

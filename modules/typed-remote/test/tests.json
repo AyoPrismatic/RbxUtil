@@ -1,5 +1,5 @@
 {
-	"passed": 5,
+	"passed": 6,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -7,6 +7,7 @@
 		{"id": "parent/creates-the-three-kinds", "status": "pass"},
 		{"id": "default-parent-is-the-module", "status": "pass"},
 		{"id": "client/waits-and-checks-the-class", "status": "pass"},
-		{"id": "events-and-functions-work", "status": "pass"}
+		{"id": "events-and-functions-work", "status": "pass"},
+		{"id": "bound/duplicate-names-and-replacement", "status": "pass"}
 	]
 }
