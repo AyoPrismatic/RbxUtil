@@ -283,14 +283,21 @@ function Signal:Once(fn)
 end
 
 function Signal:GetConnections()
-	local items = {}
+	local head = self._next
+	if not head then
+		return {}
+	end
+	local second = head._next
+	if not second then
+		return { head }
+	end
 
-	local item = self._next
+	local items = { head, second }
+	local item = second._next
 	while item do
 		table.insert(items, item)
 		item = item._next
 	end
-
 	return items
 end
 
