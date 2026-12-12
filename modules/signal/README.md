@@ -3,7 +3,7 @@
 > It is not affiliated with or endorsed by the upstream author. For the original package, use `sleitnick/signal` on Wally.
 >
 > ```toml
-> Signal = "ayoprismatic/signal@^1.0.0"
+> Signal = "ayoprismatic/signal@^1.0.1"
 > ```
 
 # Signal

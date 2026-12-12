@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- `GetConnections()` builds snapshots faster for small listener lists by starting the array with up to two connections. The public API and listener order are unchanged.
+
 ## 1.0.0
 
 Fork of `sleitnick/signal@2.0.3` (RbxUtil commit 54377767). Same public API.
