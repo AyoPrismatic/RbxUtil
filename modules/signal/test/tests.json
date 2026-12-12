@@ -1,5 +1,5 @@
 {
-	"passed": 98,
+	"passed": 103,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -54,6 +54,11 @@
 		{"id": "deferred/disconnected-before-run", "status": "pass"},
 		{"id": "deferred/connected-after-fire-not-called", "status": "pass"},
 		{"id": "deferred/error-is-isolated", "status": "pass"},
+		{"id": "deferred/batch-keeps-each-fires-payload-and-listeners", "status": "pass"},
+		{"id": "deferred/disconnect-during-batch-cancels-queued-calls", "status": "pass"},
+		{"id": "deferred/destroy-drops-queued-calls-after-reconnect", "status": "pass"},
+		{"id": "deferred/refire-from-handler-runs-after-current-batch", "status": "pass"},
+		{"id": "deferred/exact-variadic-payload-per-listener", "status": "pass"},
 		{"id": "wait/returns-args-with-nils", "status": "pass"},
 		{"id": "wait/several-waiters-newest-first", "status": "pass"},
 		{"id": "wait/rewait-inside-fire-waits-for-next-fire", "status": "pass"},

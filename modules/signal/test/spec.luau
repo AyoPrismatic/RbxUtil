@@ -6,7 +6,7 @@
 
 local fs = require("@lune/fs")
 local H = require("./harness")
-local test, known, eq, deepEq, throws = H.test, H.known, H.eq, H.deepEq, H.throws
+local test, eq, deepEq, throws = H.test, H.eq, H.deepEq, H.throws
 local task = H.task
 
 local runner = H.instance("Folder", "TestRunner", H.services.ServerScriptService)
@@ -528,6 +528,91 @@ test("deferred/error-is-isolated", function()
 	task.wait()
 	eq(n, 1)
 	eq(#H.takeErrors(), 1)
+end)
+
+test("deferred/batch-keeps-each-fires-payload-and-listeners", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	s:FireDeferred(1)
+	s:Connect(rec("b"))
+	s:FireDeferred(2)
+	s:Fire(3)
+	deepEq(log, { { "b", 3 }, { "a", 3 } })
+	table.clear(log)
+	task.wait()
+	deepEq(log, { { "a", 1 }, { "b", 2 }, { "a", 2 } })
+end)
+
+test("deferred/disconnect-during-batch-cancels-queued-calls", function()
+	for _, all in { false, true } do
+		local s = Signal.new()
+		local log, rec = recorder()
+		local a = s:Connect(rec("a"))
+		s:Connect(function(v)
+			rec("b")(v)
+			if all then
+				s:DisconnectAll()
+			else
+				a:Disconnect()
+			end
+		end)
+		s:FireDeferred(1)
+		s:FireDeferred(2)
+		task.wait()
+		deepEq(log, if all then { { "b", 1 } } else { { "b", 1 }, { "b", 2 } }, `all={all}`)
+	end
+end)
+
+test("deferred/destroy-drops-queued-calls-after-reconnect", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	s:FireDeferred()
+	s:Destroy()
+	s:Connect(rec("b"))
+	task.wait()
+	eq(#log, 0)
+end)
+
+test("deferred/refire-from-handler-runs-after-current-batch", function()
+	local s = Signal.new()
+	local log, rec = recorder()
+	s:Connect(rec("a"))
+	s:Connect(function(v)
+		rec("b")(v)
+		if v == 1 then
+			s:Connect(rec("c"))
+			s:FireDeferred(2)
+			rec("end")(v)
+		end
+	end)
+	s:FireDeferred(1)
+	task.wait()
+	deepEq(log, { { "b", 1 }, { "end", 1 }, { "a", 1 }, { "c", 2 }, { "b", 2 }, { "a", 2 } })
+end)
+
+test("deferred/exact-variadic-payload-per-listener", function()
+	local s, got = Signal.new(), {}
+	local function grab(...)
+		table.insert(got, table.pack(...))
+	end
+	s:Connect(grab)
+	s:Connect(grab)
+	local object = {}
+	local payloads = { { n = 0 }, table.pack(nil), table.pack(nil, false, nil, object, nil, nil) }
+	for _, payload in payloads do
+		s:FireDeferred(table.unpack(payload, 1, payload.n))
+	end
+	task.wait()
+	eq(#got, 6)
+	for i, packed in got do
+		local want = payloads[(i + 1) // 2]
+		eq(packed.n, want.n, `count of call {i}`)
+		for j = 1, want.n do
+			eq(packed[j], want[j], `arg {j} of call {i}`)
+		end
+	end
 end)
 
 -- Wait ------------------------------------------------------------------------
