@@ -40,7 +40,7 @@ local function fire(_, s)
 	end
 end
 
-H.bench(base, now, {
+local cases = {
 	{ "fire 0 listeners", filled(0), fire },
 	{ "fire 1 listener", filled(1), fire },
 	{ "fire 10 listeners", filled(10), fire },
@@ -169,13 +169,18 @@ H.bench(base, now, {
 			end
 		end,
 	},
-	{
-		"getconnections 10",
-		filled(10),
+}
+
+for _, size in { 0, 1, 2, 4, 10, 64 } do
+	table.insert(cases, {
+		"getconnections " .. size,
+		filled(size),
 		function(_, s)
 			for _ = 1, N do
 				s:GetConnections()
 			end
 		end,
-	},
-})
+	})
+end
+
+H.bench(base, now, cases)

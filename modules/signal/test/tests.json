@@ -1,5 +1,5 @@
 {
-	"passed": 97,
+	"passed": 98,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -44,6 +44,7 @@
 		{"id": "disconnect/all-during-fire", "status": "pass"},
 		{"id": "disconnect/old-connection-after-all-leaves-new-ones", "status": "pass"},
 		{"id": "getconnections/order-and-copy", "status": "pass"},
+		{"id": "getconnections/snapshots-survive-list-changes", "status": "pass"},
 		{"id": "once/fires-once-with-args", "status": "pass"},
 		{"id": "once/already-disconnected-inside-handler", "status": "pass"},
 		{"id": "once/nested-fire-does-not-repeat", "status": "pass"},

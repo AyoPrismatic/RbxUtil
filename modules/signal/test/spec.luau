@@ -407,6 +407,29 @@ test("getconnections/order-and-copy", function()
 	eq(#s:GetConnections(), 2)
 end)
 
+test("getconnections/snapshots-survive-list-changes", function()
+	local s = Signal.new()
+	local connections = {}
+	for i = 1, 17 do
+		connections[i] = s:Connect(function() end)
+	end
+	local before = s:GetConnections()
+	for i = 2, 17, 2 do
+		connections[i]:Disconnect()
+	end
+	local after = s:GetConnections()
+	s:DisconnectAll()
+	eq(#before, 17)
+	eq(#after, 9)
+	for i = 1, 17 do
+		eq(before[i], connections[18 - i])
+	end
+	for i = 1, 9 do
+		eq(after[i], connections[19 - 2 * i])
+	end
+	eq(#s:GetConnections(), 0)
+end)
+
 -- Once ------------------------------------------------------------------------
 
 test("once/fires-once-with-args", function()
