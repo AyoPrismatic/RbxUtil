@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 
 type Signal<T...> = {
 	Connect: (self: Signal<T...>, fn: (T...) -> ()) -> RBXScriptConnection,
@@ -98,7 +99,7 @@ const IS_SERVER = game:GetService("RunService"):IsServer()
 	From there, call the given functions with the desired name per remote.
 
 	The `TypedRemote.func`, `TypedRemote.event` and `TypedRemote.unreliableEvent` functions can
-	also be used, but the parent must be supplied to each call.
+	also be used directly. Pass a parent to each call or omit it to use this module.
 
 	:::caution
 	Nothing is cached: use each name once per parent. On the server, a second call with the same

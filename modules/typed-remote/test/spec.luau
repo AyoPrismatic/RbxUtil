@@ -1,4 +1,5 @@
---!nocheck
+--!strict
+--!optimize 2
 -- TypedRemote spec. Run from modules/typed-remote: `lune run test/spec` (optional arg: id filter). There is no
 -- upstream suite. A server copy and a client copy share fake remotes. Results: test/tests.json.
 
@@ -8,8 +9,8 @@ local task = H.task
 
 H.localPlayer = H.player("Me")
 local loaded = H.load("init.luau")
-local node = H.build({ source = loaded.source, children = {} }, "TypedRemote", H.services.ReplicatedStorage)
-local twin = H.build({ source = loaded.source, children = {} }, "TypedRemoteClient", H.services.ReplicatedStorage)
+local node = H.build(loaded, "TypedRemote", H.services.ReplicatedStorage)
+local twin = H.build(loaded, "TypedRemoteClient", H.services.ReplicatedStorage)
 H.env.server, H.env.client = true, false
 local server = H.require(node)
 H.env.server, H.env.client = false, true
@@ -31,7 +32,9 @@ end)
 test("parent/creates-the-three-kinds", function()
 	local parent = folder()
 	local RF, RE, URE = server.parent(parent)
-	for class, create in { RemoteFunction = RF, RemoteEvent = RE, UnreliableRemoteEvent = URE } do
+	local creators: { [string]: (string) -> H.MockInstance } =
+		{ RemoteFunction = RF, RemoteEvent = RE, UnreliableRemoteEvent = URE }
+	for class, create in creators do
 		local remote = create(class .. "1")
 		eq(remote.ClassName, class)
 		eq(remote.Name, class .. "1")
@@ -76,21 +79,54 @@ end)
 test("events-and-functions-work", function()
 	local parent = folder()
 	local event, func = server.event("Event", parent), server.func("Func", parent)
-	local seen
+	local seen = false
 	event.OnServerEvent:Connect(function(player, a, b)
-		seen = { player, a, b }
+		eq(player, H.localPlayer)
+		eq(a, 1)
+		eq(b, "x")
+		seen = true
 	end)
 	client.event("Event", parent):FireServer(1, "x")
-	H.deepEq({ seen[1] == H.localPlayer, seen[2], seen[3] }, { true, 1, "x" })
-	func.OnServerInvoke = function(_, a)
+	eq(seen, true)
+	func.OnServerInvoke = function(_, a: number)
 		return a * 2
 	end
 	eq(client.func("Func", parent):InvokeServer(21), 42)
 end)
 
+test("server/caller-and-malformed-payload", function()
+	local parent = folder()
+	local owner = H.localPlayer
+	local remote = server.func("Check", parent)
+	-- The server callback must validate both the caller and the untrusted payload.
+	remote.OnServerInvoke = function(player: H.MockInstance, value: unknown)
+		return player == owner and type(value) == "number" and value == 1
+	end
+	local check = client.func("Check", parent)
+	eq(check:InvokeServer(1), true)
+	eq(check:InvokeServer("1"), false)
+	eq(check:InvokeServer({ UserId = 1 }), false)
+	owner = H.player("Other")
+	eq(check:InvokeServer(1, owner), false, "payload cannot replace the caller")
+end)
+
+test("parent/ancestry-changes-reach-remotes", function()
+	local parent = folder()
+	local remote = server.event("Moved", parent)
+	local moved = 0
+	remote.AncestryChanged:Connect(function(changed, newParent)
+		eq(changed, parent)
+		eq(newParent, nil)
+		moved += 1
+	end)
+	parent.Parent = nil
+	eq(moved, 1)
+end)
+
 test("bound/duplicate-names-and-replacement", function()
 	local parent = folder()
-	local creators, lookups = { server.parent(parent) }, { client.parent(parent) }
+	local creators: { (string) -> H.MockInstance } = { server.parent(parent) }
+	local lookups: { (string) -> H.MockInstance } = { client.parent(parent) }
 	eq(#creators, 3)
 	for i, create in creators do
 		local name = `Same{i}`

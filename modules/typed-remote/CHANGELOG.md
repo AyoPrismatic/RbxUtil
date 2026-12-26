@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Enabled optimization level 2 and strict checking throughout the package and its tests.
+- Clarified that the direct creators accept an optional parent.
+- Added REngine loopback coverage for creation, lookup, invocation and event delivery.
+- Covered caller identity, malformed arguments and ancestry changes in Lune. Mock instances
+  skip the descendant walk when they have no children.
+
 ## ayoprismatic/typed-remote 1.0.0
 
 Fork of `sleitnick/typed-remote@1.0.0` (31f9120f). Same code and public API.

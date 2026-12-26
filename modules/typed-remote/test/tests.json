@@ -1,5 +1,5 @@
 {
-	"passed": 6,
+	"passed": 8,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -8,6 +8,8 @@
 		{"id": "default-parent-is-the-module", "status": "pass"},
 		{"id": "client/waits-and-checks-the-class", "status": "pass"},
 		{"id": "events-and-functions-work", "status": "pass"},
+		{"id": "server/caller-and-malformed-payload", "status": "pass"},
+		{"id": "parent/ancestry-changes-reach-remotes", "status": "pass"},
 		{"id": "bound/duplicate-names-and-replacement", "status": "pass"}
 	]
 }

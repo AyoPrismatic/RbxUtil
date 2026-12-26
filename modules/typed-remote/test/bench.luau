@@ -1,4 +1,5 @@
---!nocheck
+--!strict
+--!optimize 2
 -- Setup cost of a network module: the raw engine calls vs TypedRemote's direct creators
 -- (`event(name, parent)`) vs its bound ones (`parent(folder)` once, then `RE(name)`), on the server
 -- (creates) and on a ready client (every remote already there, so WaitForChild never yields).
@@ -10,6 +11,8 @@ local H = require("./harness")
 
 -- Compiled by H.require like init.luau, so the raw side gets the same compile options.
 local DRIVERS = [[
+--!strict
+--!optimize 2
 local TR = require("./TypedRemote")
 local M = {}
 local function rawCreate(class, names, parent, out)
@@ -77,7 +80,7 @@ return M
 ]]
 
 local source = H.load("init.luau")
-local function realm(name, server)
+local function realm(name: string, server: boolean)
 	local folder = H.instance("Folder", name, H.services.ReplicatedStorage)
 	H.build(source, "TypedRemote", folder)
 	H.env.server, H.env.client = server, not server -- init.luau reads IsServer once, at require
@@ -98,14 +101,14 @@ for _, variant in { RAW, DIRECT, BOUND } do
 end
 
 local REMOTES = 3000 -- per timed run, whatever the module size
-local function names(prefix, n)
-	local list = table.create(n)
+local function names(prefix: string, n: number): { string }
+	local list = table.create(n) :: { string }
 	for i = 1, n do
 		list[i] = prefix .. i
 	end
 	return list
 end
-local function case(side, each)
+local function case(side: number, each: number): H.BenchCase
 	local rf, re, ure = names("Func", each), names("Event", each), names("Unreliable", each)
 	local modules = REMOTES // (3 * each)
 	return {
@@ -121,7 +124,7 @@ local function case(side, each)
 			end
 			return folders
 		end,
-		function(variant, folders)
+		function(variant: { (H.MockInstance, { string }, { string }, { string }) -> () }, folders: { H.MockInstance })
 			local setup = variant[side]
 			for _, folder in folders do
 				setup(folder, rf, re, ure)
