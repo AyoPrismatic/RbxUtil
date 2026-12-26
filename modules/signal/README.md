@@ -1,9 +1,9 @@
 > **AI-improved fork.** This is `ayoprismatic/signal`, a fork of [Signal](https://github.com/Sleitnick/RbxUtil/tree/main/modules/signal) by Stephen Leitnick (sleitnick), which is based on GoodSignal by stravant.
-> Its changes were made with AI assistance (Claude) and checked against the upstream test suite and an extra contract/fuzz suite (`test/spec.luau`).
+> Its changes were made with AI assistance (Claude and Codex) and checked against the upstream test suite and an extra contract/fuzz suite (`test/spec.luau`).
 > It is not affiliated with or endorsed by the upstream author. For the original package, use `sleitnick/signal` on Wally.
 >
 > ```toml
-> Signal = "ayoprismatic/signal@^1.0.1"
+> Signal = "ayoprismatic/signal@^1.0.2"
 > ```
 
 # Signal
