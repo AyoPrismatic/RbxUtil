@@ -5,37 +5,6 @@
 	Algorithmic credit: https://www.euclideanspace.com/maths/algebra/realNormedAlgebra/quaternions/index.htm
 ]]
 
---[=[
-	@within Quaternion
-	@interface Quaternion
-	.X number
-	.Y number
-	.Z number
-	.W number
-
-	Similar to Vector3s, Quaternions are immutable. You cannot manually set the individual properties
-	of a Quaternion. Instead, a new Quaternion must first be constructed.
-]=]
-export type Quaternion = {
-	X: number,
-	Y: number,
-	Z: number,
-	W: number,
-
-	Dot: (self: Quaternion, other: Quaternion) -> number,
-	Slerp: (self: Quaternion, other: Quaternion, alpha: number) -> Quaternion,
-	Angle: (self: Quaternion, other: Quaternion) -> number,
-	RotateTowards: (self: Quaternion, other: Quaternion, maxRadiansDelta: number) -> Quaternion,
-	ToCFrame: (self: Quaternion, position: Vector3?) -> CFrame,
-	ToEulerAngles: (self: Quaternion) -> Vector3,
-	ToAxisAngle: (self: Quaternion) -> (Vector3, number),
-	Inverse: (self: Quaternion) -> Quaternion,
-	Conjugate: (self: Quaternion) -> Quaternion,
-	Normalize: (self: Quaternion) -> Quaternion,
-	Magnitude: (self: Quaternion) -> number,
-	SqrMagnitude: (self: Quaternion) -> number,
-}
-
 local EPSILON = 1e-5
 
 --[=[
@@ -51,6 +20,27 @@ local EPSILON = 1e-5
 local Quaternion = {}
 Quaternion.__index = Quaternion
 
+-- Keep the table shape explicit. The setmetatable<> type can cause native argument checks to fall back to the VM.
+type Components = {
+	read X: number,
+	read Y: number,
+	read Z: number,
+	read W: number,
+}
+
+--[=[
+	@within Quaternion
+	@interface Quaternion
+	.X number
+	.Y number
+	.Z number
+	.W number
+
+	Similar to Vector3s, Quaternions are immutable. You cannot manually set the individual properties
+	of a Quaternion. Instead, a new Quaternion must first be constructed.
+]=]
+export type Quaternion = typeof(setmetatable({} :: Components, Quaternion))
+
 --[=[
 	Constructs a Quaternion.
 
@@ -60,7 +50,7 @@ Quaternion.__index = Quaternion
 	:::
 ]=]
 local function new(x: number, y: number, z: number, w: number): Quaternion
-	return table.freeze(setmetatable({ X = x, Y = y, Z = z, W = w }, Quaternion)) :: any
+	return table.freeze(setmetatable({ X = x, Y = y, Z = z, W = w }, Quaternion))
 end
 Quaternion.new = new
 
@@ -72,13 +62,15 @@ Quaternion.new = new
 	local quat = Quaternion.euler(0, math.rad(45), 0)
 	```
 ]=]
+@native
 function Quaternion.euler(x: number, y: number, z: number): Quaternion
-	local cx = math.cos(x * 0.5)
-	local cy = math.cos(y * 0.5)
-	local cz = math.cos(z * 0.5)
-	local sx = math.sin(x * 0.5)
-	local sy = math.sin(y * 0.5)
-	local sz = math.sin(z * 0.5)
+	local hx, hy, hz = x * 0.5, y * 0.5, z * 0.5
+	local cx = math.cos(hx)
+	local cy = math.cos(hy)
+	local cz = math.cos(hz)
+	local sx = math.sin(hx)
+	local sy = math.sin(hy)
+	local sz = math.sin(hz)
 
 	return new(
 		cx * sy * sz + cy * cz * sx,
@@ -217,6 +209,7 @@ end
 	local dot = quatA:Dot(quatB)
 	```
 ]=]
+@native
 local function dot(self: Quaternion, other: Quaternion): number
 	return self.X * other.X + self.Y * other.Y + self.Z * other.Z + self.W * other.W
 end
@@ -224,10 +217,12 @@ Quaternion.Dot = dot
 
 -- The sign selects the shorter arc. Keep extrapolation and the near-parallel
 -- linear fallback from 0.2.3, including the sign of the result at t = 1.
+@native
 local function blend(a: Quaternion, b: Quaternion, s1: number, s2: number): Quaternion
 	return new(s1 * a.X + s2 * b.X, s1 * a.Y + s2 * b.Y, s1 * a.Z + s2 * b.Z, s1 * a.W + s2 * b.W)
 end
 
+@native
 local function spherical(a: Quaternion, b: Quaternion, t: number, cosine: number, omega: number): Quaternion
 	local invSin = 1 / math.sin(omega)
 	local s1 = math.sin((1 - t) * omega) * invSin
@@ -251,6 +246,7 @@ end
 	local midWay = quatA:Slerp(quatB, 0.5)
 	```
 ]=]
+@native
 function Quaternion.Slerp(a: Quaternion, b: Quaternion, t: number): Quaternion
 	if t == 0 then
 		return a
@@ -302,10 +298,14 @@ end
 	local q = quatA:RotateTowards(quatB, math.rad(10))
 	```
 ]=]
+@native
 function Quaternion.RotateTowards(self: Quaternion, other: Quaternion, maxRadiansDelta: number): Quaternion
+	if maxRadiansDelta == 0 then
+		return self
+	end
 	local cosine = dot(self, other)
 	local absCosine = math.abs(cosine)
-	if absCosine > 1 - EPSILON or maxRadiansDelta == 0 then
+	if absCosine > 1 - EPSILON then
 		return self
 	end
 	-- Reuse the half-angle instead of computing the dot product and acos twice.
@@ -354,21 +354,23 @@ end
 	print(euler.X, euler.Y, euler.Z)
 	```
 ]=]
+@native
 function Quaternion.ToEulerAngles(self: Quaternion): Vector3
-	local test = self.X * self.Y + self.Z * self.W
+	local x, y, z, w = self.X, self.Y, self.Z, self.W
+	local test = x * y + z * w
 	if test > 0.49999 then
-		return Vector3.new(0, 2 * math.atan2(self.X, self.W), math.pi / 2)
+		return Vector3.new(0, 2 * math.atan2(x, w), math.pi / 2)
 	elseif test < -0.49999 then
-		return Vector3.new(0, -2 * math.atan2(self.X, self.W), -math.pi / 2)
+		return Vector3.new(0, -2 * math.atan2(x, w), -math.pi / 2)
 	end
 
-	local sqx = self.X * self.X
-	local sqy = self.Y * self.Y
-	local sqz = self.Z * self.Z
+	local sqx = x * x
+	local sqy = y * y
+	local sqz = z * z
 
 	return Vector3.new(
-		math.atan2(2 * self.X * self.W - 2 * self.Y * self.Z, 1 - 2 * sqx - 2 * sqz),
-		math.atan2(2 * self.Y * self.W - 2 * self.X * self.Z, 1 - 2 * sqy - 2 * sqz),
+		math.atan2(2 * x * w - 2 * y * z, 1 - 2 * sqx - 2 * sqz),
+		math.atan2(2 * y * w - 2 * x * z, 1 - 2 * sqy - 2 * sqz),
 		math.asin(2 * test)
 	)
 end
@@ -385,16 +387,17 @@ end
 	```
 ]=]
 function Quaternion.ToAxisAngle(self: Quaternion): (Vector3, number)
-	local scale = math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z)
+	local x, y, z, w = self.X, self.Y, self.Z, self.W
+	local scale = math.sqrt(x * x + y * y + z * z)
 
-	if math.abs(scale) < EPSILON or self.W > 1 or self.W < -1 then
+	if scale < EPSILON or w > 1 or w < -1 then
 		return Vector3.yAxis, 0
 	end
 
 	local invScale = 1 / scale
 
-	local axis = Vector3.new(self.X * invScale, self.Y * invScale, self.Z * invScale)
-	local angle = 2 * math.acos(self.W)
+	local axis = Vector3.new(x * invScale, y * invScale, z * invScale)
+	local angle = 2 * math.acos(w)
 
 	return axis, angle
 end
@@ -411,8 +414,9 @@ end
 	```
 ]=]
 function Quaternion.Inverse(self: Quaternion): Quaternion
-	local invNormal = 1 / dot(self, self)
-	return new(-self.X * invNormal, -self.Y * invNormal, -self.Z * invNormal, self.W * invNormal)
+	local x, y, z, w = self.X, self.Y, self.Z, self.W
+	local invNormal = 1 / (x * x + y * y + z * z + w * w)
+	return new(-x * invNormal, -y * invNormal, -z * invNormal, w * invNormal)
 end
 
 --[=[
@@ -442,7 +446,8 @@ end
 	```
 ]=]
 function Quaternion.Normalize(self: Quaternion): Quaternion
-	local squared = dot(self, self)
+	local x, y, z, w = self.X, self.Y, self.Z, self.W
+	local squared = x * x + y * y + z * z + w * w
 	if squared == 1 then
 		return self
 	end
@@ -452,7 +457,7 @@ function Quaternion.Normalize(self: Quaternion): Quaternion
 		return Quaternion.identity
 	end
 
-	return new(self.X / magnitude, self.Y / magnitude, self.Z / magnitude, self.W / magnitude)
+	return new(x / magnitude, y / magnitude, z / magnitude, w / magnitude)
 end
 
 --[=[
@@ -485,6 +490,7 @@ function Quaternion.SqrMagnitude(self: Quaternion): number
 	return dot(self, self)
 end
 
+@native
 local function mulVector3(self: Quaternion, other: Vector3): Vector3
 	local x, y, z, w = self.X, self.Y, self.Z, self.W
 	local dx, dy, dz = x * 2, y * 2, z * 2
@@ -500,6 +506,7 @@ local function mulVector3(self: Quaternion, other: Vector3): Vector3
 	)
 end
 
+@native
 local function mulQuaternion(self: Quaternion, other: Quaternion): Quaternion
 	local x, y, z, w = self.X, self.Y, self.Z, self.W
 	local bx, by, bz, bw = other.X, other.Y, other.Z, other.W
@@ -523,14 +530,16 @@ Quaternion._MulVector3 = mulVector3
 	local vec = quatA * vecA
 	```
 ]=]
-function Quaternion.__mul(self: Quaternion, other: Quaternion | Vector3): Quaternion | Vector3
+local function mul(self: Quaternion, other: Quaternion | Vector3): Quaternion | Vector3
 	if typeof(other) == "Vector3" then
 		return mulVector3(self, other)
-	elseif getmetatable(other :: any) == Quaternion then
-		return mulQuaternion(self, other :: Quaternion)
+	elseif getmetatable(other) == Quaternion then
+		return mulQuaternion(self, other)
 	end
 	error(`cannot multiply quaternion with type {typeof(other)}`, 2)
 end
+
+Quaternion.__mul = mul :: typeof(mulQuaternion) & typeof(mulVector3)
 
 function Quaternion.__unm(self: Quaternion): Quaternion
 	return new(-self.X, -self.Y, -self.Z, -self.W)

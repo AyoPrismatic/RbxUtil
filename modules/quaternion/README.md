@@ -38,3 +38,5 @@ See the [upstream API](https://sleitnick.github.io/RbxUtil/api/Quaternion) and [
 ## Verification
 
 From this folder in a full [fork checkout](https://github.com/AyoPrismatic/RbxUtil/tree/main/modules/quaternion), run `lune run test/spec` and `lune run test/bench` with Lune 0.11.1. Both load the original source from Git history. The benchmark reports median nanoseconds per operation across nine alternating runs. Its Roblox datatype bindings have different costs from Studio.
+
+Add `--codegen` to either command to compare the same fork source with Lune code generation off and on. For example, `lune run test/bench --codegen` measures the annotated functions. Run Luau LSP with Roblox definitions on `init.luau` and `test/operators.luau` to check the inferred operator and `:mul()` result types.

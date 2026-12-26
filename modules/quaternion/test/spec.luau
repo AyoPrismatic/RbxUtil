@@ -1,6 +1,6 @@
 --!strict
 --!optimize 2
--- From modules/quaternion: lune run test/spec [candidate source]
+-- From modules/quaternion: lune run test/spec [--codegen] [candidate source]
 local modules = require("./load")
 local roblox = require("@lune/roblox") :: any
 local V, CF = roblox.Vector3, roblox.CFrame
@@ -43,6 +43,17 @@ same(turn * turn:Inverse(), identity, "inverse product")
 same(turn:mul(identity), turn, "mul alias for quaternion")
 same(Q.new(0, 0, 0, 0):Normalize(), identity, "normalize zero")
 same(Q.new(0, 0, 0, 2):Normalize(), identity, "normalize non-unit")
+same(Q.new(0, 0, 0, 2):Inverse(), Q.new(0, 0, 0, 0.5), "inverse uses squared magnitude")
+same(Q.new(1e-6, 0, 0, 0):Normalize(), identity, "normalize below threshold")
+same(Q.new(1e-5, 0, 0, 0):Normalize(), Q.new(1, 0, 0, 0), "normalize at threshold")
+for _, value in { identity, -identity, Q.new(0.1, 0, 0, 1.1), Q.new(0, 0.1, 0, -1.1) } do
+	local axis, angle = value:ToAxisAngle()
+	check(axis == V.yAxis and angle == 0, "undefined axis fallback")
+end
+for _, sign in { -1, 1 } do
+	local pole = Q.axisAngle(V.zAxis, sign * math.pi / 2)
+	sameVector(pole:ToEulerAngles(), V.new(0, 0, sign * math.pi / 2), "Euler pole")
+end
 sameVector(turn:ToCFrame().Position, V.zero, "default position")
 sameVector(turn:ToCFrame(offset).Position, offset, "explicit position")
 same(identity:Slerp(-turn, 0.5), Q.euler(0, math.pi / 4, 0), "shortest arc")
@@ -104,4 +115,5 @@ for _ = 1, 2000 do
 	same(Q.lookRotation(axis), original.lookRotation(axis), "look rotation compatibility")
 	check(table.isfrozen(a:Slerp(b, t)) and table.isfrozen(a * b), "immutable results")
 end
-print(string.format("%d checks passed (2000 seeded pairs)", checks))
+local baseline = if modules.codegen then "codegen vs VM" else "fork vs 0.2.3"
+print(string.format("%d checks passed (2000 seeded pairs, %s)", checks, baseline))

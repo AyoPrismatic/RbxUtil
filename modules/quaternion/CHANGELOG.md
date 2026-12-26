@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Reflect frozen components, negation and both multiplication overloads in the exported Luau type. Adapted from [upstream's solver work](https://github.com/Sleitnick/RbxUtil/commit/d9abf4e6c4596e07350022d14dd070f927040e80).
+- Enable native compilation for selected rotation and interpolation math. Reuse Euler half-angles and component reads, and skip the dot product on zero-step rotations.
+- Add strict operator checks, edge cases and an optional `--codegen` comparison to the Lune tests and benchmarks.
+
 ## 1.0.0
 
 First Wally release of AyoPrismatic’s fork of `sleitnick/quaternion@0.2.3`. The original API and exported `Quaternion` type are retained.

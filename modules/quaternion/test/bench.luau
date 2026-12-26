@@ -1,6 +1,6 @@
 --!strict
 --!optimize 2
--- lune run test/bench [candidate source]. Numbers are for Lune, including its datatype bindings.
+-- lune run test/bench [--codegen] [candidate source]. Numbers are for Lune, including its datatype bindings.
 local modules = require("./load")
 local roblox = require("@lune/roblox") :: any
 local offset = roblox.Vector3.new(1, 2, 3)
@@ -42,7 +42,8 @@ local function bench(name: string, work: (any, number) -> number, iterations: nu
 	print(string.format("%-21s %8.1f %8.1f %7.1f%%", name, old[mid], new[mid], (new[mid] / old[mid] - 1) * 100))
 end
 
-print("Median ns/op             0.2.3     fork   change")
+local columns = if modules.codegen then "   VM  codegen" else "0.2.3     fork"
+print("Median ns/op             " .. columns .. "   change")
 bench("Euler", function(d, n)
 	local sum, q = 0, d.q
 	for i = 1, n do
@@ -71,6 +72,13 @@ bench("Rotate vector", function(d, n)
 	end
 	return sum
 end, 8000)
+bench("Dot", function(d, n)
+	local a, values, sum = d.a, d.values, 0
+	for i = 1, n do
+		sum += a:Dot(values[i % 128 + 1])
+	end
+	return sum
+end)
 bench("Slerp changing", function(d, n)
 	local a, values, sum = d.a, d.values, 0
 	for i = 1, n do
@@ -99,6 +107,20 @@ bench("RotateTowards", function(d, n)
 	end
 	return sum
 end)
+bench("RotateTowards zero", function(d, n)
+	local a, values, sum = d.a, d.values, 0
+	for i = 1, n do
+		sum += a:RotateTowards(values[i % 128 + 1], 0).Z
+	end
+	return sum
+end)
+bench("ToEulerAngles", function(d, n)
+	local values, sum = d.values, 0
+	for i = 1, n do
+		sum += values[i % 128 + 1]:ToEulerAngles().X
+	end
+	return sum
+end, 8000)
 bench("Normalize", function(d, n)
 	local values, sum = d.values, 0
 	for i = 1, n do
