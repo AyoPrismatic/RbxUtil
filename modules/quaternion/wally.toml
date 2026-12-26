@@ -1,9 +1,10 @@
 [package]
-name = "sleitnick/quaternion"
-description = "Quaternion class"
-version = "0.2.3"
+name = "ayoprismatic/quaternion"
+description = "Immutable quaternions for Roblox Luau. Interpolate rotations with Slerp, rotate vectors, and convert between CFrames, Euler angles and axis-angle pairs. Independent AI-assisted fork of sleitnick/quaternion by AyoPrismatic."
+version = "1.0.0"
 license = "MIT"
-authors = ["Stephen Leitnick"]
+authors = ["Stephen Leitnick (original Quaternion)", "AyoPrismatic (fork, AI-assisted improvements)"]
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
-exclude = ["node_modules", "package.json", "**/*.ts"]
+include = ["init.luau", "wally.toml", "README.md", "CHANGELOG.md", "LICENSE.md"]
+exclude = ["**"]
