@@ -1,4 +1,6 @@
---!nocheck
+--!strict
+--!optimize 2
+
 -- Offline stand-in for the Roblox runtime, used by the specs and benches next to it.
 -- Runs on Lune (real Luau): `lune run test/spec`.
 --
@@ -15,17 +17,29 @@ local H = {}
 
 -- Scheduler -------------------------------------------------------------------
 
-local S = { now = 0, errors = {}, warnings = {}, deferred = {}, timers = {}, seq = 0 }
+type Callback = (...any) -> ()
+type Task = thread | Callback
+type Queued = { [number]: any, n: number, thread: thread, cancelled: boolean? }
+type Timer = Queued & { at: number, seq: number, start: number? }
+
+local S = {
+	now = 0,
+	errors = {} :: { string },
+	warnings = {} :: { string },
+	deferred = {} :: { Queued },
+	timers = {} :: { Timer },
+	seq = 0,
+}
 H.scheduler = S
 
-local function resume(thread, ...)
+local function resume(thread: thread, ...: any)
 	local ok, err = coroutine.resume(thread, ...)
 	if not ok then
 		table.insert(S.errors, tostring(err))
 	end
 end
 
-local function toThread(fn)
+local function toThread(fn: Task): thread
 	if type(fn) == "thread" then
 		return fn
 	end
@@ -52,9 +66,9 @@ local function flush()
 end
 H.flush = flush
 
-local function addTimer(dt, thread, isWait, ...)
+local function addTimer(dt: number?, thread: thread, isWait: boolean, ...: any)
 	S.seq += 1
-	local timer = table.pack(...)
+	local timer = table.pack(...) :: Timer
 	timer.at, timer.seq, timer.thread = S.now + math.max(dt or 0, 0), S.seq, thread
 	timer.start = if isWait then S.now else nil
 	table.insert(S.timers, timer)
@@ -65,13 +79,13 @@ function H.step(dt: number?)
 	dt = dt or 1 / 60
 	flush() -- deferred work drains before the next frame starts
 	S.now += dt
-	local due = {}
+	local due: { Timer } = {}
 	for i = #S.timers, 1, -1 do
 		if S.timers[i].at <= S.now then
-			table.insert(due, table.remove(S.timers, i))
+			table.insert(due, table.remove(S.timers, i) :: Timer)
 		end
 	end
-	table.sort(due, function(a, b)
+	table.sort(due, function(a: Timer, b: Timer)
 		if a.at ~= b.at then
 			return a.at < b.at
 		end
@@ -98,7 +112,7 @@ end
 local task = {}
 H.task = task
 
-function task.spawn(fn, ...)
+function task.spawn(fn: Task, ...: any): thread
 	local thread = toThread(fn)
 	if coroutine.status(thread) ~= "suspended" then
 		error("cannot spawn non-suspended coroutine with arguments", 2)
@@ -107,26 +121,26 @@ function task.spawn(fn, ...)
 	return thread
 end
 
-function task.defer(fn, ...)
+function task.defer(fn: Task, ...: any): thread
 	local thread = toThread(fn)
-	local item = table.pack(...)
+	local item = table.pack(...) :: Queued
 	item.thread = thread
 	table.insert(S.deferred, item)
 	return thread
 end
 
-function task.delay(dt, fn, ...)
+function task.delay(dt: number, fn: Task, ...: any): thread
 	local thread = toThread(fn)
 	addTimer(dt, thread, false, ...)
 	return thread
 end
 
-function task.wait(dt)
+function task.wait(dt: number?): number
 	addTimer(dt, coroutine.running(), true)
 	return coroutine.yield()
 end
 
-function task.cancel(thread)
+function task.cancel(thread: thread)
 	for _, list in { S.deferred, S.timers } do
 		for _, item in list do
 			if item.thread == thread then
@@ -146,23 +160,31 @@ function task.desynchronize() end
 
 -- Engine signals --------------------------------------------------------------
 
-local types = setmetatable({}, { __mode = "k" })
+local types: { [any]: string } = setmetatable({}, { __mode = "k" })
 local nativeTypeof = typeof
-function H.typeof(v)
+function H.typeof(v: any): string
 	return types[v] or nativeTypeof(v)
 end
-function H.setType(v, name)
+function H.setType<T>(v: T, name: string): T
 	types[v] = name
 	return v
 end
 
+type MockConnection = { Connected: boolean, fn: Callback, Disconnect: (MockConnection) -> () }
+type MockSignal = {
+	list: { MockConnection },
+	read Connect: (MockSignal, Callback) -> MockConnection,
+	read ConnectParallel: (MockSignal, Callback) -> MockConnection,
+	read Once: (MockSignal, Callback) -> MockConnection,
+	read Wait: (MockSignal) -> ...any,
+}
 local RBXSignal = {}
 RBXSignal.__index = RBXSignal
-function RBXSignal:Connect(fn)
+function RBXSignal.Connect(self: MockSignal, fn: Callback): MockConnection
 	assert(type(fn) == "function", "Attempt to connect failed: Passed value is not a function")
-	local connection = H.setType({ Connected = true, fn = fn }, "RBXScriptConnection")
+	local connection = H.setType({ Connected = true, fn = fn }, "RBXScriptConnection") :: MockConnection
 	local list = self.list
-	function connection.Disconnect(conn)
+	function connection.Disconnect(conn: MockConnection)
 		conn.Connected = false
 		local i = table.find(list, conn)
 		if i then
@@ -173,25 +195,25 @@ function RBXSignal:Connect(fn)
 	return connection
 end
 RBXSignal.ConnectParallel = RBXSignal.Connect
-function RBXSignal:Once(fn)
-	local connection
+function RBXSignal.Once(self: MockSignal, fn: Callback): MockConnection
+	local connection: MockConnection
 	connection = self:Connect(function(...)
 		connection:Disconnect()
 		fn(...)
 	end)
 	return connection
 end
-function RBXSignal:Wait()
+function RBXSignal.Wait(self: MockSignal)
 	local thread = coroutine.running()
 	self:Once(function(...)
 		task.spawn(thread, ...)
 	end)
 	return coroutine.yield()
 end
-function H.signal()
+function H.signal(): MockSignal
 	return H.setType(setmetatable({ list = {} }, RBXSignal), "RBXScriptSignal")
 end
-function H.fire(signal, ...)
+function H.fire(signal: MockSignal, ...: any)
 	for _, connection in table.clone(signal.list) do
 		if connection.Connected then
 			task.spawn(connection.fn, ...)
@@ -202,7 +224,25 @@ end
 -- Instances -------------------------------------------------------------------
 
 -- class -> { super, events, props }
-local classes = {
+-- Instances expose class-specific properties, events, methods and children by name.
+type Properties = { [string]: any }
+type MockInstance = { [string]: any }
+type ClassInfo = { super: string?, events: { string }, props: Properties }
+type InstanceData = {
+	class: string,
+	props: Properties,
+	parent: MockInstance?,
+	children: { MockInstance },
+	methods: Properties?,
+	events: { [string]: MockSignal },
+	attributes: Properties,
+	tags: { [string]: boolean },
+	destroyed: boolean?,
+	nilable: { [string]: boolean }?,
+	propSignals: { [string]: MockSignal }?,
+	attributeSignals: { [string]: MockSignal }?,
+}
+local classes: { [string]: ClassInfo } = {
 	Instance = {
 		events = {
 			"ChildAdded",
@@ -218,7 +258,7 @@ local classes = {
 	},
 }
 H.classes = classes
-function H.class(name, super, events, props)
+function H.class(name: string, super: string?, events: { string }?, props: Properties?)
 	classes[name] = { super = super or "Instance", events = events or {}, props = props or {} }
 end
 H.class("LuaSourceContainer")
@@ -231,19 +271,19 @@ H.class("UnreliableRemoteEvent", nil, { "OnServerEvent", "OnClientEvent" })
 H.class("RemoteFunction")
 H.class("BindableEvent", nil, { "Event" })
 
-local methods = {}
+local methods: Properties = {}
 H.methods = methods
-local data = setmetatable({}, { __mode = "k" })
+local data: { [MockInstance]: InstanceData } = setmetatable({}, { __mode = "k" })
 H.data = data
 
-local function superOf(class)
+local function superOf(class: string): string?
 	if class == "Instance" then
 		return nil
 	end
 	return classes[class] and classes[class].super or "Instance"
 end
 
-local function isA(class, target)
+local function isA(class: string?, target: string): boolean
 	while class do
 		if class == target then
 			return true
@@ -253,7 +293,7 @@ local function isA(class, target)
 	return false
 end
 
-local function findEvent(class, name)
+local function findEvent(class: string?, name: string): boolean
 	while class do
 		local info = classes[class]
 		if info and table.find(info.events, name) then
@@ -265,7 +305,7 @@ local function findEvent(class, name)
 end
 
 local meta = {}
-function meta.__index(self, key)
+function meta.__index(self: MockInstance, key: string): any
 	local d = data[self]
 	if key == "Parent" then
 		return d.parent
@@ -293,7 +333,7 @@ function meta.__index(self, key)
 	error(`{tostring(key)} is not a valid member of {d.class} "{d.props.Name}"`, 2)
 end
 
-local function emit(inst, name, ...)
+local function emit(inst: MockInstance, name: string, ...: any)
 	local event = data[inst].events[name]
 	if event then
 		H.fire(event, ...)
@@ -301,7 +341,7 @@ local function emit(inst, name, ...)
 end
 H.emit = emit
 
-local function setParent(self, parent)
+local function setParent(self: MockInstance, parent: MockInstance?)
 	local d = data[self]
 	if d.parent == parent then
 		return
@@ -333,7 +373,7 @@ local function setParent(self, parent)
 	emit(self, "AncestryChanged", self, parent)
 end
 
-function meta.__newindex(self, key, value)
+function meta.__newindex(self: MockInstance, key: string, value: any)
 	if key == "Parent" then
 		return setParent(self, value)
 	end
@@ -341,8 +381,9 @@ function meta.__newindex(self, key, value)
 	local old = d.props[key]
 	d.props[key] = value
 	if value == nil then
-		d.nilable = d.nilable or {}
-		d.nilable[key] = true
+		local nilable = d.nilable or {}
+		nilable[key] = true
+		d.nilable = nilable
 	end
 	if old ~= value then
 		emit(self, "Changed", key)
@@ -352,13 +393,13 @@ function meta.__newindex(self, key, value)
 		end
 	end
 end
-function meta.__tostring(self)
+function meta.__tostring(self: MockInstance): string
 	return data[self].props.Name
 end
 
-function H.instance(class, name, parent, props)
-	local self = setmetatable({}, meta)
-	local d = {
+function H.instance(class: string, name: string?, parent: MockInstance?, props: Properties?): MockInstance
+	local self = setmetatable({}, meta) :: MockInstance
+	local d: InstanceData = {
 		class = class,
 		props = { Name = name or class, ClassName = class },
 		children = {},
@@ -366,7 +407,7 @@ function H.instance(class, name, parent, props)
 		attributes = {},
 		tags = {},
 	}
-	local c = class
+	local c: string? = class
 	while c do
 		for key, value in if classes[c] then classes[c].props else {} do
 			if d.props[key] == nil then
@@ -386,7 +427,7 @@ function H.instance(class, name, parent, props)
 	return self
 end
 H.Instance = {
-	new = function(class, parent)
+	new = function(class: string, parent: MockInstance?)
 		if not classes[class] then
 			error(`Unable to create an Instance of type "{class}"`, 2)
 		end
@@ -394,15 +435,15 @@ H.Instance = {
 	end,
 }
 
-function methods:IsA(class)
+function methods.IsA(self: MockInstance, class: string): boolean
 	return isA(data[self].class, class)
 end
-function methods:GetChildren()
+function methods.GetChildren(self: MockInstance): { MockInstance }
 	return table.clone(data[self].children)
 end
-function methods:GetDescendants()
+function methods.GetDescendants(self: MockInstance): { MockInstance }
 	local out = {}
-	local function walk(inst)
+	local function walk(inst: MockInstance)
 		for _, child in data[inst].children do
 			table.insert(out, child)
 			walk(child)
@@ -411,7 +452,7 @@ function methods:GetDescendants()
 	walk(self)
 	return out
 end
-function methods:FindFirstChild(name, recursive)
+function methods.FindFirstChild(self: MockInstance, name: string, recursive: boolean?): MockInstance?
 	for _, child in if recursive then self:GetDescendants() else data[self].children do
 		if data[child].props.Name == name then
 			return child
@@ -419,7 +460,7 @@ function methods:FindFirstChild(name, recursive)
 	end
 	return nil
 end
-function methods:FindFirstChildOfClass(class)
+function methods.FindFirstChildOfClass(self: MockInstance, class: string): MockInstance?
 	for _, child in data[self].children do
 		if data[child].class == class then
 			return child
@@ -427,7 +468,7 @@ function methods:FindFirstChildOfClass(class)
 	end
 	return nil
 end
-function methods:FindFirstChildWhichIsA(class)
+function methods.FindFirstChildWhichIsA(self: MockInstance, class: string): MockInstance?
 	for _, child in data[self].children do
 		if child:IsA(class) then
 			return child
@@ -435,14 +476,14 @@ function methods:FindFirstChildWhichIsA(class)
 	end
 	return nil
 end
-function methods:FindFirstAncestor(name)
+function methods.FindFirstAncestor(self: MockInstance, name: string): MockInstance?
 	local a = data[self].parent
 	while a and data[a].props.Name ~= name do
 		a = data[a].parent
 	end
 	return a
 end
-function methods:WaitForChild(name, timeout)
+function methods.WaitForChild(self: MockInstance, name: string, timeout: number?): MockInstance?
 	local start = S.now
 	while true do
 		local child = self:FindFirstChild(name)
@@ -455,7 +496,7 @@ function methods:WaitForChild(name, timeout)
 		task.wait()
 	end
 end
-function methods:IsDescendantOf(ancestor)
+function methods.IsDescendantOf(self: MockInstance, ancestor: MockInstance?): boolean
 	local a = data[self].parent
 	while a do
 		if a == ancestor then
@@ -465,14 +506,14 @@ function methods:IsDescendantOf(ancestor)
 	end
 	return ancestor == nil
 end
-function methods:IsAncestorOf(other)
+function methods.IsAncestorOf(self: MockInstance, other: MockInstance): boolean
 	return other:IsDescendantOf(self)
 end
-function methods:GetFullName()
+function methods.GetFullName(self: MockInstance): string
 	local parent = data[self].parent
 	return if parent and data[parent].class ~= "DataModel" then parent:GetFullName() .. "." .. self.Name else self.Name
 end
-function methods:Destroy()
+function methods.Destroy(self: MockInstance)
 	local d = data[self]
 	if d.destroyed then
 		return
@@ -490,12 +531,12 @@ function methods:Destroy()
 	end
 end
 methods.Remove = methods.Destroy
-function methods:ClearAllChildren()
+function methods.ClearAllChildren(self: MockInstance)
 	for _, child in self:GetChildren() do
 		child:Destroy()
 	end
 end
-function methods:SetAttribute(name, value)
+function methods.SetAttribute(self: MockInstance, name: string, value: any)
 	local d = data[self]
 	if d.attributes[name] ~= value then
 		d.attributes[name] = value
@@ -506,28 +547,30 @@ function methods:SetAttribute(name, value)
 		end
 	end
 end
-function methods:GetAttribute(name)
+function methods.GetAttribute(self: MockInstance, name: string): any
 	return data[self].attributes[name]
 end
-function methods:GetAttributes()
+function methods.GetAttributes(self: MockInstance): Properties
 	return table.clone(data[self].attributes)
 end
-function methods:GetAttributeChangedSignal(name)
+function methods.GetAttributeChangedSignal(self: MockInstance, name: string): MockSignal
 	local d = data[self]
-	d.attributeSignals = d.attributeSignals or {}
-	d.attributeSignals[name] = d.attributeSignals[name] or H.signal()
-	return d.attributeSignals[name]
+	local signals = d.attributeSignals or {}
+	d.attributeSignals = signals
+	signals[name] = signals[name] or H.signal()
+	return signals[name]
 end
-function methods:GetPropertyChangedSignal(name)
+function methods.GetPropertyChangedSignal(self: MockInstance, name: string): MockSignal
 	local d = data[self]
-	d.propSignals = d.propSignals or {}
-	d.propSignals[name] = d.propSignals[name] or H.signal()
-	return d.propSignals[name]
+	local signals = d.propSignals or {}
+	d.propSignals = signals
+	signals[name] = signals[name] or H.signal()
+	return signals[name]
 end
-function methods:AddTag(tag)
+function methods.AddTag(self: MockInstance, tag: string)
 	data[self].tags[tag] = true
 end
-function methods:HasTag(tag)
+function methods.HasTag(self: MockInstance, tag: string): boolean
 	return data[self].tags[tag] == true
 end
 
@@ -535,10 +578,10 @@ end
 
 H.class("DataModel", nil, { "Close" })
 H.game = H.instance("DataModel", "Game")
-local services = {}
+local services: { [string]: MockInstance } = {}
 H.services = services
 -- Register a fake service: `m` holds methods (called with self), `events` engine signals.
-function H.service(name, events, m, props)
+function H.service(name: string, events: { string }?, m: Properties?, props: Properties?)
 	H.class(name, nil, events)
 	local service = H.instance(name, name, H.game, props)
 	data[service].methods = m
@@ -546,7 +589,7 @@ function H.service(name, events, m, props)
 	return service
 end
 data[H.game].methods = {
-	GetService = function(_, name)
+	GetService = function(_, name: string)
 		return services[name] or error(`'{name}' is not a valid Service name (harness)`, 2)
 	end,
 	BindToClose = function(_, fn)
@@ -588,8 +631,9 @@ H.service("Workspace")
 
 -- Module loading --------------------------------------------------------------
 
-local cache = setmetatable({}, { __mode = "k" })
-local sources = setmetatable({}, { __mode = "k" })
+type Source = string | ((MockInstance) -> any)
+local cache: { [MockInstance]: { done: boolean, value: any } } = setmetatable({}, { __mode = "k" })
+local sources: { [MockInstance]: Source } = setmetatable({}, { __mode = "k" })
 H.options = { optimizationLevel = 2, codegenEnabled = false }
 H.globals = {
 	game = H.game,
@@ -604,9 +648,9 @@ H.globals = {
 		end
 		table.insert(S.warnings, table.concat(parts, " "))
 	end,
-}
+} :: Properties
 
-local function resolve(from, path)
+local function resolve(from: MockInstance, path: string): MockInstance
 	local parts = string.split(path, "/")
 	local first = table.remove(parts, 1)
 	local node
@@ -629,7 +673,7 @@ end
 
 -- Runs the module's source with the fake globals in scope as locals, so builtins keep
 -- their fast paths (a custom environment would turn those off and distort benches).
-function H.require(node)
+function H.require(node: MockInstance): any
 	local entry = cache[node]
 	if entry then
 		assert(entry.done, "Requested module was required recursively")
@@ -639,15 +683,15 @@ function H.require(node)
 	if not source then
 		error(`harness: {tostring(node)} is not a loaded ModuleScript`, 2)
 	end
-	entry = {}
+	entry = { done = false, value = nil :: any }
 	cache[node] = entry
 	if type(source) == "function" then
 		entry.value = source(node)
 	else
 		local names = { "script", "require" }
-		local values = {
+		local values: { any } = {
 			node,
-			function(target)
+			function(target: MockInstance | string)
 				return H.require(if type(target) == "string" then resolve(node, target) else target)
 			end,
 		}
@@ -665,14 +709,14 @@ function H.require(node)
 end
 
 -- A ModuleScript from source text, or from a function returning the module's value.
-function H.module(name, parent, source)
+function H.module(name: string, parent: MockInstance?, source: Source): MockInstance
 	local node = H.instance("ModuleScript", name, parent)
 	sources[node] = source
 	return node
 end
 
 -- Mirrors how Rojo maps a file or folder to ModuleScripts/Folders.
-function H.tree(path, name, parent)
+function H.tree(path: string, name: string, parent: MockInstance?): MockInstance
 	if fs.isFile(path) then
 		return H.module(name, parent, fs.readFile(path))
 	end
@@ -699,7 +743,8 @@ end
 
 -- Tests -----------------------------------------------------------------------
 
-local results = {}
+type TestResult = { id: string, status: string, note: string? }
+local results: { TestResult } = {}
 local seen = {}
 local filter = process.args[1]
 
@@ -714,9 +759,9 @@ function H.takeErrors()
 	return errors
 end
 
-local function runTest(fn)
+local function runTest(fn: () -> ...any): string?
 	H.reset()
-	local finished, failure = false, nil
+	local finished, failure: string? = false, nil
 	local thread = coroutine.create(function()
 		local ok, err = xpcall(fn, function(e)
 			return `{tostring(e)}\n{debug.traceback(nil, 2)}`
@@ -740,7 +785,7 @@ local function runTest(fn)
 	return failure
 end
 
-local function record(id, status, note)
+local function record(id: string, status: string, note: string?)
 	assert(not seen[id], `duplicate test id {id}`)
 	seen[id] = true
 	table.insert(results, { id = id, status = status, note = note })
@@ -749,7 +794,7 @@ local function record(id, status, note)
 	end
 end
 
-function H.test(id, fn)
+function H.test(id: string, fn: () -> ())
 	if filter and not string.find(id, filter, 1, true) then
 		return
 	end
@@ -759,7 +804,7 @@ end
 
 -- A test that documents an existing bug: it must fail, and turns red once it passes,
 -- so it gets promoted to H.test together with the fix.
-function H.known(id, reason, fn)
+function H.known(id: string, reason: string, fn: () -> ())
 	if filter and not string.find(id, filter, 1, true) then
 		return
 	end
@@ -775,14 +820,14 @@ function H.known(id, reason, fn)
 	)
 end
 
-function H.eq(actual, expected, label)
+function H.eq(actual: any, expected: any, label: string?)
 	if actual ~= expected then
 		error(`{label or "value"}: expected {tostring(expected)}, got {tostring(actual)}`, 2)
 	end
 end
 
-function H.deepEq(actual, expected, label)
-	local function same(a, b)
+function H.deepEq(actual: any, expected: any, label: string?)
+	local function same(a: any, b: any): boolean
 		if a == b or (a ~= a and b ~= b) then
 			return true
 		end
@@ -810,7 +855,7 @@ function H.deepEq(actual, expected, label)
 	end
 end
 
-function H.throws(fn, pattern)
+function H.throws(fn: () -> (), pattern: string?)
 	local ok, err = pcall(fn)
 	if ok then
 		error("expected an error", 2)
@@ -822,8 +867,8 @@ function H.throws(fn, pattern)
 end
 
 -- Prints totals, writes every result by test id to `jsonPath`, exits 1 on failures.
-function H.finish(jsonPath)
-	local counts = { pass = 0, fail = 0, known_failure = 0 }
+function H.finish(jsonPath: string?)
+	local counts: { [string]: number } = { pass = 0, fail = 0, known_failure = 0 }
 	local lines = {}
 	for _, result in results do
 		counts[result.status] += 1
@@ -852,34 +897,35 @@ function H.collect()
 		local weak = setmetatable({ {} }, { __mode = "v" })
 		while weak[1] do
 			for _ = 1, 100 do
-				table.create(1000)
+				local _ = table.create(1000)
 			end
 		end
 	end
 end
 
--- cases: array of { name, setup(impl) -> state, run(impl, state) }. Runs baseline and
+-- Each case sets up its own state before the timed run. Runs baseline and
 -- current alternately, GC before each timed region, prints the median of `runs` each.
-function H.bench(baseline, current, cases, runs)
+export type BenchCase<T> = { name: string, setup: (T) -> any, run: (T, any) -> () }
+function H.bench<T>(baseline: T, current: T, cases: { BenchCase<T> }, runs: number?)
 	runs = runs or 15
-	local function median(list)
+	local function median(list: { number }): number
 		table.sort(list)
 		return list[(#list + 1) // 2]
 	end
 	for _, case in cases do
-		if filter and not string.find(case[1], filter, 1, true) then
+		if filter and not string.find(case.name, filter, 1, true) then
 			continue
 		end
-		local times = { {}, {} }
+		local times: { { number } } = { {}, {} }
 		for i = 1, runs + 2 do
 			for side = 1, 2 do
 				local which = if i % 2 == 0 then side else 3 - side
 				local impl = if which == 1 then baseline else current
-				local state = case[2](impl)
+				local state = case.setup(impl)
 				H.reset()
 				H.collect()
 				local start = os.clock()
-				case[3](impl, state)
+				case.run(impl, state)
 				local elapsed = os.clock() - start
 				if i > 2 then
 					table.insert(times[which], elapsed)
@@ -888,7 +934,13 @@ function H.bench(baseline, current, cases, runs)
 		end
 		local a, b = median(times[1]), median(times[2])
 		print(
-			string.format("%-36s base %9.3f ms   now %9.3f ms   %+6.1f%%", case[1], a * 1e3, b * 1e3, (b / a - 1) * 100)
+			string.format(
+				"%-36s base %9.3f ms   now %9.3f ms   %+6.1f%%",
+				case.name,
+				a * 1e3,
+				b * 1e3,
+				(b / a - 1) * 100
+			)
 		)
 	end
 end

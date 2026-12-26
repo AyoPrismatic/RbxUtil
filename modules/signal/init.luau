@@ -1,3 +1,6 @@
+--!strict
+--!optimize 2
+
 -- -----------------------------------------------------------------------------
 --               Batched Yield-Safe Signal Implementation                     --
 -- This is a Signal class which has effectively identical behavior to a       --
@@ -33,38 +36,54 @@ export type Signal<T...> = {
 	Wait: (self: Signal<T...>) -> T...,
 }
 
+-- The signal anchors the same list as its connections. False keeps empty fields
+-- present so the strict metatables never see a lookup for a missing member.
+type Handler = (...any) -> ()
+type Link = { _next: Node | false }
+type Node = Connection & {
+	_next: Node | false,
+	_prev: Link | false,
+	_fn: Handler | false,
+}
+type Waiters = { [thread]: boolean? }
+type SignalState = Signal<...any> & Link & {
+	_yieldedThreads: Waiters?,
+	_proxyHandler: RBXScriptConnection?,
+}
+
 -- A runner is a reusable thread that calls handlers. `resumeAt` is the connection
 -- Fire must continue from if the handler being called yields or errors.
-type Runner = { thread: thread, resumeAt: any }
+type Runner = { thread: thread, resumeAt: Node | false }
 
 -- The currently idle runner.
 local freeRunner: Runner? = nil
 
 -- Idle runners beyond the one above (nested fires and yielding handlers need several).
-local spareRunners = {}
+local spareRunners: { Runner } = {}
 
 -- Calls the handlers from `item` on, all on this runner's thread. A handler that yields
 -- or errors leaves `resumeAt` set, and Fire carries on from there with another runner;
 -- when the yielded handler finishes later, this runner must not walk on.
--- If there is an idle runner already when this one finishes, that's okay, that old one
--- will just get thrown and eventually GCed.
-local function callHandlers(runner, item, ...)
-	repeat
+local function callHandlers(runner: Runner, item: Node, ...: any)
+	while true do
 		local next = item._next
 		if item.Connected then
 			if next then
-				runner.resumeAt = next
-				item._fn(...)
+				runner.resumeAt = next;
+				(item._fn :: Handler)(...)
 				if not runner.resumeAt then
 					break
 				end
 				runner.resumeAt = false
 			else
-				item._fn(...)
+				(item._fn :: Handler)(...)
 			end
 		end
+		if not next then
+			break
+		end
 		item = next
-	until not item
+	end
 	if not freeRunner then
 		freeRunner = runner
 	elseif #spareRunners < 16 then
@@ -74,7 +93,7 @@ end
 
 -- Only the runner itself is passed in here: other varargs would stay on the stack and
 -- keep the first handler and its arguments alive for as long as the runner.
-local function runnerLoop(runner)
+local function runnerLoop(runner: Runner)
 	while true do
 		callHandlers(runner, coroutine.yield())
 	end
@@ -99,7 +118,8 @@ end
 local Connection = {}
 Connection.__index = Connection
 
-function Connection:Disconnect()
+@native
+function Connection.Disconnect(self: Node)
 	if not self.Connected then
 		return
 	end
@@ -111,7 +131,7 @@ function Connection:Disconnect()
 	-- when no more fire calls are sitting on it. The handler is let go of, since
 	-- nothing reads `_fn` without checking `Connected` first.
 	-- `_prev` is the newer connection, or the signal itself for the head.
-	local prev, next = self._prev, self._next
+	local prev, next = self._prev :: Link, self._next
 	prev._next = next
 	if next then
 		next._prev = prev
@@ -169,6 +189,7 @@ Signal.__index = Signal
 
 	@return Signal
 ]=]
+@native
 function Signal.new<T...>(): Signal<T...>
 	-- `_next` is the head of the handler list, so the signal can act as the node
 	-- before the first connection.
@@ -176,7 +197,7 @@ function Signal.new<T...>(): Signal<T...>
 		_next = false,
 	}, Signal)
 
-	return self
+	return self :: Signal<T...>
 end
 
 --[=[
@@ -198,7 +219,7 @@ function Signal.Wrap<T...>(rbxScriptSignal: RBXScriptSignal): Signal<T...>
 		"Argument #1 to Signal.Wrap must be a RBXScriptSignal; got " .. typeof(rbxScriptSignal)
 	)
 
-	local signal = Signal.new()
+	local signal = Signal.new() :: Signal<T...> & { _proxyHandler: RBXScriptConnection? }
 	signal._proxyHandler = rbxScriptSignal:Connect(function(...)
 		signal:Fire(...)
 	end)
@@ -229,14 +250,15 @@ end
 	signal:Fire("Hello", 25)
 	```
 ]=]
-function Signal:Connect(fn)
+@native
+function Signal.Connect(self: SignalState, fn: Handler): Connection
 	local head = self._next
 	local connection = setmetatable({
 		Connected = true,
 		_fn = fn,
 		_next = head,
 		_prev = self,
-	}, Connection)
+	}, Connection) :: Node
 
 	if head then
 		head._prev = connection
@@ -251,7 +273,7 @@ end
 	@param fn ConnectionFn
 	@return SignalConnection
 ]=]
-function Signal:ConnectOnce(fn)
+function Signal.ConnectOnce(self: SignalState, fn: Handler): Connection
 	return self:Once(fn)
 end
 
@@ -270,8 +292,8 @@ end
 	signal:Fire("This message will not go through", 10)
 	```
 ]=]
-function Signal:Once(fn)
-	local connection
+function Signal.Once(self: SignalState, fn: Handler): Connection
+	local connection: Connection
 
 	-- Fire and FireDeferred check `Connected` right before the call, so this runs once.
 	connection = self:Connect(function(...)
@@ -282,7 +304,8 @@ function Signal:Once(fn)
 	return connection
 end
 
-function Signal:GetConnections()
+@native
+function Signal.GetConnections(self: SignalState): { Connection }
 	local head = self._next
 	if not head then
 		return {}
@@ -292,7 +315,7 @@ function Signal:GetConnections()
 		return { head }
 	end
 
-	local items = { head, second }
+	local items: { Connection } = { head, second }
 	local item = second._next
 	while item do
 		table.insert(items, item)
@@ -309,7 +332,8 @@ end
 	signal:DisconnectAll()
 	```
 ]=]
-function Signal:DisconnectAll()
+@native
+function Signal.DisconnectAll(self: SignalState)
 	local item = self._next
 	while item do
 		item.Connected = false
@@ -319,10 +343,10 @@ function Signal:DisconnectAll()
 	end
 	self._next = false
 
-	local yieldedThreads = rawget(self, "_yieldedThreads")
+	local yieldedThreads = rawget(self :: { [string]: Waiters }, "_yieldedThreads")
 	if yieldedThreads then
 		-- Dropped, not cleared: a cleared table keeps its peak size and is walked every time.
-		rawset(self, "_yieldedThreads", nil)
+		self._yieldedThreads = nil
 		for thread in yieldedThreads do
 			if coroutine.status(thread) == "suspended" then
 				warn(debug.traceback(thread, "signal disconnected; yielded thread cancelled", 2))
@@ -347,10 +371,10 @@ end
 	signal:Fire("Hello", 32, {Test = "Test"}, true)
 	```
 ]=]
-function Signal:Fire(...)
+function Signal.Fire(self: SignalState, ...: any)
 	local item = self._next
 	while item do
-		local runner = freeRunner or table.remove(spareRunners)
+		local runner: Runner? = freeRunner or table.remove(spareRunners)
 		freeRunner = nil
 		-- The idle runner may have been cancelled by a handler that kept
 		-- `coroutine.running()`, so check that it can still be resumed.
@@ -358,6 +382,8 @@ function Signal:Fire(...)
 			runner = { thread = coroutine.create(runnerLoop), resumeAt = false }
 			coroutine.resume(runner.thread, runner)
 		end
+		-- Luau retains the optional type after the combined missing-or-cancelled check.
+		runner = runner :: Runner
 		task.spawn(runner.thread, item, ...)
 		item = runner.resumeAt
 		runner.resumeAt = false
@@ -372,13 +398,13 @@ end
 	signal:FireDeferred("Hello")
 	```
 ]=]
-function Signal:FireDeferred(...)
+function Signal.FireDeferred(self: SignalState, ...: any)
 	local item = self._next
 	while item do
 		local conn = item
 		task.defer(function(...)
 			if conn.Connected then
-				conn._fn(...)
+				(conn._fn :: Handler)(...)
 			end
 		end, ...)
 		item = item._next
@@ -388,7 +414,7 @@ end
 -- Runs when a waiting thread continues. If something other than the signal resumed it
 -- (a timeout, for example), the leftover registration would later resume or cancel
 -- whatever the thread is doing by then.
-local function finishWait(connection, yieldedThreads, thread, ...)
+local function finishWait(connection: Connection, yieldedThreads: Waiters, thread: thread, ...: any)
 	connection:Disconnect()
 	yieldedThreads[thread] = nil
 	return ...
@@ -409,11 +435,11 @@ end
 	signal:Fire("Hello", 32)
 	```
 ]=]
-function Signal:Wait()
-	local yieldedThreads = rawget(self, "_yieldedThreads")
-	if not yieldedThreads then
-		yieldedThreads = {}
-		rawset(self, "_yieldedThreads", yieldedThreads)
+function Signal.Wait(self: SignalState)
+	local registered = rawget(self :: { [string]: Waiters }, "_yieldedThreads")
+	local yieldedThreads: Waiters = registered or {}
+	if not registered then
+		self._yieldedThreads = yieldedThreads
 	end
 
 	-- Raises Luau's own "attempt to yield" error before anything is registered.
@@ -424,7 +450,7 @@ function Signal:Wait()
 	local thread = coroutine.running()
 	yieldedThreads[thread] = true
 
-	local connection
+	local connection: Connection
 	connection = self:Connect(function(...)
 		connection:Disconnect()
 		yieldedThreads[thread] = nil
@@ -449,13 +475,13 @@ end
 	signal:Destroy()
 	```
 ]=]
-function Signal:Destroy()
+function Signal.Destroy(self: SignalState)
 	self:DisconnectAll()
 
-	local proxyHandler = rawget(self, "_proxyHandler")
+	local proxyHandler = rawget(self :: { [string]: RBXScriptConnection }, "_proxyHandler")
 	if proxyHandler then
 		proxyHandler:Disconnect()
-		rawset(self, "_proxyHandler", nil)
+		self._proxyHandler = nil
 	end
 end
 

@@ -1,3 +1,6 @@
+--!strict
+--!optimize 2
+
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Test = require(ServerScriptService.TestRunner.Test)
@@ -19,11 +22,10 @@ end
 return function(ctx: Test.TestContext)
 	local Signal = require(script.Parent)
 
-	local signal
+	local signal: Signal.Signal<...any>
 
-	local function NumConns(sig)
-		sig = sig or signal
-		return #sig:GetConnections()
+	local function NumConns()
+		return #signal:GetConnections()
 	end
 
 	ctx:BeforeEach(function()
@@ -110,7 +112,8 @@ return function(ctx: Test.TestContext)
 	ctx:Describe("ConnectOnce", function()
 		ctx:Test("should only capture first fire", function()
 			local value
-			local c = signal:ConnectOnce(function(v)
+			local legacy = signal :: Signal.Signal<...any> & { ConnectOnce: typeof(signal.Once) }
+			local c = legacy:ConnectOnce(function(v)
 				value = v
 			end)
 			ctx:Expect(c.Connected):ToBe(true)
@@ -153,7 +156,7 @@ return function(ctx: Test.TestContext)
 
 		ctx:Test("should still work if connections disconnected while firing", function()
 			local a = 0
-			local c
+			local c: Signal.Connection
 			signal:Connect(function()
 				a += 1
 			end)
@@ -170,7 +173,7 @@ return function(ctx: Test.TestContext)
 
 		ctx:Test("should still work if connections disconnected while firing deferred", function()
 			local a = 0
-			local c
+			local c: Signal.Connection
 			signal:Connect(function()
 				a += 1
 			end)

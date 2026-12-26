@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Enabled strict checking and optimization level 2 in Signal and its owned test scripts. The public API is unchanged.
+- Enabled native compilation for `Signal.new`, `Connect`, `Disconnect`, `GetConnections` and `DisconnectAll` after offline benchmarks. Event dispatch and handler scheduling stay in Luau bytecode.
+- Added a regression for a deferred fire queued before `DisconnectAll` and a subsequent `Wait`. Set `SIGNAL_CODEGEN=1` to exercise native compilation in the Lune suite or the candidate side of the benchmark.
+
 ## 1.0.1
 
 - `GetConnections()` builds snapshots faster for small listener lists by starting the array with up to two connections. The public API and listener order are unchanged.

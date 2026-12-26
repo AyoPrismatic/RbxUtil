@@ -1,22 +1,28 @@
---!nocheck
+--!strict
+--!optimize 2
+
 -- A/B bench: upstream 2.0.3 (test/upstream.luau) vs the working copy, loaded side by
 -- side, medians. From modules/signal: `lune run test/benches/review_bench [case filter]`.
 -- BASE=<file> compares against another baseline. Handlers are trivial, so this measures
 -- only the signal's own overhead; `task` is the harness stand-in on both sides.
 
 local fs = require("@lune/fs")
+local process = require("@lune/process")
 local H = require("../harness")
 
-local function load(path)
+type Interface = typeof(require("../../../signal"))
+local function load(path: string): Interface
 	return H.require(H.module(path, nil, fs.readFile(path)))
 end
-local base = load(require("@lune/process").env.BASE or "test/upstream.luau")
+local base = load(process.env.BASE or "test/upstream.luau")
+-- Use BASE=init.luau and SIGNAL_CODEGEN=1 to compare the same code with and without native compilation.
+H.options.codegenEnabled = process.env.SIGNAL_CODEGEN == "1"
 local now = load("init.luau")
 
 local N = 20000
 local function noop() end
-local function filled(n)
-	return function(Signal)
+local function filled(n: number)
+	return function(Signal: Interface)
 		local s = Signal.new()
 		for _ = 1, n do
 			s:Connect(noop)
@@ -24,8 +30,8 @@ local function filled(n)
 		return s
 	end
 end
-local function connected(n)
-	return function(Signal)
+local function connected(n: number)
+	return function(Signal: Interface)
 		local s = Signal.new()
 		local conns = table.create(n)
 		for i = 1, n do
@@ -40,14 +46,14 @@ local function fire(_, s)
 	end
 end
 
-local cases = {
-	{ "fire 0 listeners", filled(0), fire },
-	{ "fire 1 listener", filled(1), fire },
-	{ "fire 10 listeners", filled(10), fire },
+local cases: { H.BenchCase<Interface> } = {
+	{ name = "fire 0 listeners", setup = filled(0), run = fire },
+	{ name = "fire 1 listener", setup = filled(1), run = fire },
+	{ name = "fire 10 listeners", setup = filled(10), run = fire },
 	{
-		"fire 10 listeners deferred",
-		filled(10),
-		function(_, s)
+		name = "fire 10 listeners deferred",
+		setup = filled(10),
+		run = function(_, s)
 			for i = 1, N / 10 do
 				s:FireDeferred(i, i)
 			end
@@ -55,45 +61,54 @@ local cases = {
 		end,
 	},
 	{
-		"new",
-		function() end,
-		function(Signal)
+		name = "new",
+		setup = function()
+			return nil
+		end,
+		run = function(Signal)
 			for _ = 1, N do
 				Signal.new()
 			end
 		end,
 	},
 	{
-		"connect",
-		filled(0),
-		function(_, s)
+		name = "connect",
+		setup = filled(0),
+		run = function(_, s)
 			for _ = 1, N do
 				s:Connect(noop)
 			end
 		end,
 	},
 	{
-		"connect+disconnect (head)",
-		filled(5),
-		function(_, s)
+		name = "connect+disconnect (head)",
+		setup = filled(5),
+		run = function(_, s)
 			for _ = 1, N do
 				s:Connect(noop):Disconnect()
 			end
 		end,
 	},
 	{
-		"disconnect oldest first, 1000",
-		connected(1000),
-		function(_, state)
+		name = "disconnect oldest first, 1000",
+		setup = connected(1000),
+		run = function(_, state)
 			for _, conn in state.conns do
 				conn:Disconnect()
 			end
 		end,
 	},
 	{
-		"once+fire",
-		filled(0),
-		function(_, s)
+		name = "disconnect all, 10000",
+		setup = filled(10000),
+		run = function(_, s)
+			s:DisconnectAll()
+		end,
+	},
+	{
+		name = "once+fire",
+		setup = filled(0),
+		run = function(_, s)
 			for i = 1, N do
 				s:Once(noop)
 				s:Fire(i)
@@ -101,9 +116,9 @@ local cases = {
 		end,
 	},
 	{
-		"wait+fire",
-		filled(0),
-		function(_, s)
+		name = "wait+fire",
+		setup = filled(0),
+		run = function(_, s)
 			H.task.spawn(function()
 				for _ = 1, N do
 					s:Wait()
@@ -115,8 +130,8 @@ local cases = {
 		end,
 	},
 	{
-		"nested fire, depth 3",
-		function(Signal)
+		name = "nested fire, depth 3",
+		setup = function(Signal)
 			local a, b, c = Signal.new(), Signal.new(), Signal.new()
 			a:Connect(function()
 				b:Fire()
@@ -127,11 +142,11 @@ local cases = {
 			c:Connect(noop)
 			return a
 		end,
-		fire,
+		run = fire,
 	},
 	{
-		"5 yielding listeners",
-		function(Signal)
+		name = "5 yielding listeners",
+		setup = function(Signal)
 			local s, parked = Signal.new(), {}
 			for i = 1, 5 do
 				s:Connect(function()
@@ -141,7 +156,7 @@ local cases = {
 			end
 			return { s = s, parked = parked }
 		end,
-		function(_, state)
+		run = function(_, state)
 			for _ = 1, N / 5 do
 				state.s:Fire()
 				for _, thread in state.parked do
@@ -151,8 +166,8 @@ local cases = {
 		end,
 	},
 	{
-		"destroy after 20000 waits",
-		function(Signal)
+		name = "destroy after 20000 waits",
+		setup = function(Signal)
 			local s = Signal.new()
 			local threads = table.create(N)
 			for i = 1, N do
@@ -163,7 +178,7 @@ local cases = {
 			s:Fire()
 			return s
 		end,
-		function(_, s)
+		run = function(_, s)
 			for _ = 1, 100 do
 				s:DisconnectAll()
 			end
@@ -173,9 +188,9 @@ local cases = {
 
 for _, size in { 0, 1, 2, 4, 10, 64 } do
 	table.insert(cases, {
-		"getconnections " .. size,
-		filled(size),
-		function(_, s)
+		name = "getconnections " .. size,
+		setup = filled(size),
+		run = function(_, s)
 			for _ = 1, N do
 				s:GetConnections()
 			end

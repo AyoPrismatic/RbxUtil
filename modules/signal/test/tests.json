@@ -1,5 +1,5 @@
 {
-	"passed": 103,
+	"passed": 104,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -64,6 +64,7 @@
 		{"id": "wait/rewait-inside-fire-waits-for-next-fire", "status": "pass"},
 		{"id": "wait/disconnect-all-cancels-and-warns", "status": "pass"},
 		{"id": "wait/disconnect-all-cancels-every-waiter", "status": "pass"},
+		{"id": "wait/reuse-after-disconnect-all-with-pending-deferred-fire", "status": "pass"},
 		{"id": "wait/normal-return-does-not-warn-on-destroy", "status": "pass"},
 		{"id": "wait/waiter-cancelled-elsewhere", "status": "pass"},
 		{"id": "wait/deferred", "status": "pass"},

@@ -1,4 +1,6 @@
---!nocheck
+--!strict
+--!optimize 2
+
 -- Signal spec. Run from modules/signal: `lune run test/spec` (optional arg: id filter).
 -- Section 1 runs the upstream suite (../init.test.luau) through the repo's own
 -- ci/Test.luau; the rest covers the public API, ordering, re-entrancy, errors and a
@@ -15,16 +17,22 @@ local modules = H.instance("Folder", "Modules", H.services.ReplicatedStorage)
 local node = H.module("signal", modules, fs.readFile("init.luau"))
 H.module("init.test", node, fs.readFile("init.test.luau"))
 
-local Signal = H.require(node)
+H.options.codegenEnabled = require("@lune/process").env.SIGNAL_CODEGEN == "1"
+-- The dynamic view is for invalid accesses and the harness's mock engine signal.
+local rawSignal = H.require(node)
+type Interface = typeof(require("../../signal"))
+local Signal: Interface = rawSignal
+type Handle = typeof(Signal.new():GetConnections()[1])
 
 -- Upstream suite --------------------------------------------------------------
 
 do
-	local output
+	local output: string?
 	test("upstream/suite-runs", function()
 		output = H.require(testLib).run({ modules }).Output
 	end)
-	local lines, group = {}, nil
+	type Result = { name: string, ok: boolean }
+	local lines: { Result }, group: string? = {}, nil
 	for _, line in string.split(output or "", "\n") do
 		local mark, name = string.match(line, "^        %[(.-)%] (.+)$")
 		if name then
@@ -33,7 +41,7 @@ do
 			group = string.match(line, "^    %[.-%] (.+)$") or group
 		end
 	end
-	table.sort(lines, function(a, b)
+	table.sort(lines, function(a: Result, b: Result)
 		return a.name < b.name
 	end)
 	for _, line in lines do
@@ -48,17 +56,18 @@ end
 
 -- Helpers ---------------------------------------------------------------------
 
+type Log = { { any } }
 local function recorder()
-	local log = {}
-	return log, function(tag)
+	local log: Log = {}
+	return log, function(tag: string)
 		return function(...)
 			table.insert(log, { tag, ... })
 		end
 	end
 end
 
-local function tags(log)
-	local out = {}
+local function tags(log: Log)
+	local out: { string } = {}
 	for _, entry in log do
 		table.insert(out, entry[1])
 	end
@@ -70,7 +79,7 @@ end
 test("module/exports", function()
 	eq(table.isfrozen(Signal), true)
 	local keys = {}
-	for key in Signal do
+	for key in rawSignal do
 		table.insert(keys, key)
 	end
 	table.sort(keys)
@@ -87,22 +96,22 @@ end)
 
 test("strict/signal-get", function()
 	throws(function()
-		return Signal.new().Nope
+		return rawSignal.new().Nope
 	end, "Attempt to get Signal::Nope %(not a valid member%)")
 end)
 
 test("strict/connection-get", function()
 	throws(function()
-		return Signal.new():Connect(function() end).Nope
+		return rawSignal.new():Connect(function() end).Nope
 	end, "Attempt to get Connection::Nope %(not a valid member%)")
 end)
 
 test("strict/class-set", function()
 	throws(function()
-		getmetatable(Signal.new()).Nope = 1
+		getmetatable(rawSignal.new()).Nope = 1
 	end, "Attempt to set Signal::Nope %(not a valid member%)")
 	throws(function()
-		getmetatable(Signal.new():Connect(function() end)).Nope = 1
+		getmetatable(rawSignal.new():Connect(function() end)).Nope = 1
 	end, "Attempt to set Connection::Nope %(not a valid member%)")
 end)
 
@@ -123,7 +132,7 @@ test("fire/newest-first", function()
 end)
 
 test("fire/args-with-nils", function()
-	local s, n, got = Signal.new(), nil, nil
+	local s, n, got: { any } = Signal.new(), nil, {}
 	s:Connect(function(...)
 		n, got = select("#", ...), { ... }
 	end)
@@ -179,7 +188,7 @@ test("fire/disconnect-self-and-next-during-fire", function()
 	local log, rec = recorder()
 	s:Connect(rec("a"))
 	local b = s:Connect(rec("b"))
-	local c
+	local c: Handle
 	c = s:Connect(function()
 		c:Disconnect()
 		b:Disconnect()
@@ -194,7 +203,7 @@ test("fire/nested", function()
 	local log, rec = recorder()
 	local depth = 0
 	s:Connect(rec("a"))
-	s:Connect(function(x)
+	s:Connect(function(x: number)
 		depth += 1
 		if depth < 3 then
 			s:Fire(x + 1)
@@ -286,7 +295,8 @@ test("fire/mixed-yield-error-return-each-called-once", function()
 	-- Every position of a yielding and an erroring handler among five.
 	for y = 1, 5 do
 		for e = 1, 5 do
-			local s, log, parked = Signal.new(), {}, nil
+			local s, log = Signal.new(), {}
+			local parked: thread
 			for i = 5, 1, -1 do
 				s:Connect(function(v)
 					table.insert(log, `{i}{v}`)
@@ -313,11 +323,11 @@ test("fire/mixed-yield-error-return-each-called-once", function()
 end)
 
 test("fire/parked-handler-does-not-steal-a-later-fire", function()
-	local s, log, parked = Signal.new(), {}, {}
-	s:Connect(function(v)
+	local s, log, parked: { thread } = Signal.new(), {}, {}
+	s:Connect(function(v: number)
 		table.insert(log, "last" .. v)
 	end)
-	s:Connect(function(v)
+	s:Connect(function(v: number)
 		table.insert(parked, coroutine.running())
 		coroutine.yield()
 		table.insert(log, "done" .. v)
@@ -445,7 +455,7 @@ end)
 
 test("once/already-disconnected-inside-handler", function()
 	local s, connected = Signal.new(), nil
-	local c
+	local c: Handle
 	c = s:Once(function()
 		connected = c.Connected
 	end)
@@ -600,7 +610,8 @@ test("deferred/exact-variadic-payload-per-listener", function()
 	s:Connect(grab)
 	s:Connect(grab)
 	local object = {}
-	local payloads = { { n = 0 }, table.pack(nil), table.pack(nil, false, nil, object, nil, nil) }
+	local payloads: { { n: number, [number]: any } } =
+		{ { n = 0 }, table.pack(nil), table.pack(nil, false, nil, object, nil, nil) }
 	for _, payload in payloads do
 		s:FireDeferred(table.unpack(payload, 1, payload.n))
 	end
@@ -680,6 +691,32 @@ test("wait/disconnect-all-cancels-every-waiter", function()
 	eq(#H.scheduler.warnings, 5)
 end)
 
+test("wait/reuse-after-disconnect-all-with-pending-deferred-fire", function()
+	local s = Signal.new()
+	local cancelled = task.spawn(function()
+		s:Wait()
+		error("cancelled waiter resumed")
+	end)
+	s:FireDeferred("stale")
+	s:DisconnectAll()
+	eq(coroutine.status(cancelled), "dead")
+	eq(#H.scheduler.warnings, 1)
+
+	local got
+	local current = task.spawn(function()
+		got = s:Wait()
+	end)
+	H.flush()
+	eq(coroutine.status(current), "suspended")
+	eq(#s:GetConnections(), 1)
+	s:Fire("current")
+	eq(got, "current")
+	eq(coroutine.status(current), "dead")
+	eq(#s:GetConnections(), 0)
+	s:Destroy()
+	eq(#H.scheduler.warnings, 1)
+end)
+
 test("wait/normal-return-does-not-warn-on-destroy", function()
 	local s = Signal.new()
 	task.defer(function()
@@ -716,7 +753,7 @@ end)
 
 test("wrap/forwards-and-destroy-disconnects", function()
 	local engine, n = H.signal(), nil
-	local s = Signal.Wrap(engine)
+	local s = rawSignal.Wrap(engine)
 	s:Connect(function(...)
 		n = select("#", ...)
 	end)
@@ -732,10 +769,10 @@ end)
 
 test("wrap/rejects-non-signals", function()
 	throws(function()
-		Signal.Wrap({})
+		rawSignal.Wrap({})
 	end, "Argument #1 to Signal.Wrap must be a RBXScriptSignal; got table")
 	throws(function()
-		Signal.Wrap(Signal.new())
+		rawSignal.Wrap(Signal.new())
 	end, "must be a RBXScriptSignal")
 end)
 
@@ -756,14 +793,15 @@ end)
 for seed = 1, 20 do
 	test(`fuzz/{seed}`, function()
 		local x = seed * 7919
-		local function rand(n)
+		local function rand(n: number): number
 			x = (x * 1103515245 + 12345) % 2147483648
 			return (x // 65536) % n + 1
 		end
 		local s = Signal.new()
-		local model, log, want = {}, {}, {}
+		local model: { { id: number, once: boolean, conn: Handle } } = {}
+		local log: { string }, want: { string } = {}, {}
 		local id = 0
-		local function connect(once)
+		local function connect(once: boolean)
 			id += 1
 			local entry = { id = id, once = once }
 			local function fn(v)
@@ -779,7 +817,9 @@ for seed = 1, 20 do
 			elseif r == 4 then
 				connect(true)
 			elseif r <= 6 and #model > 0 then
-				table.remove(model, rand(#model)).conn:Disconnect()
+				local removed = table.remove(model, rand(#model))
+				assert(removed, "Selected connection must exist in the model")
+				removed.conn:Disconnect()
 			elseif r == 7 and rand(20) == 1 then
 				s:DisconnectAll()
 				for _, entry in model do
@@ -787,11 +827,8 @@ for seed = 1, 20 do
 				end
 				table.clear(model)
 			else
-				for i = #model, 1, -1 do
-					table.insert(want, #want + 1, model[#model - i + 1])
-				end
-				for i = #want - #model + 1, #want do
-					want[i] = `{want[i].id}:{op}`
+				for _, entry in model do
+					table.insert(want, `{entry.id}:{op}`)
 				end
 				for i = #model, 1, -1 do
 					if model[i].once then
@@ -814,13 +851,14 @@ end
 -- Runner and Wait bugs found in upstream 2.0.3 -----------------------------------
 
 local source, upstreamSource = fs.readFile("init.luau"), fs.readFile("test/upstream.luau")
-local function fresh(text)
+local function fresh(text: string?)
 	return H.require(H.module("signal", nil, text or source))
 end
 
 test("bug/cancelled-idle-runner-keeps-fire-working", function()
 	local Fresh = fresh()
-	local s, thread = Fresh.new(), nil
+	local s = Fresh.new()
+	local thread: thread
 	s:Connect(function()
 		thread = coroutine.running()
 	end)
@@ -837,7 +875,8 @@ end)
 
 test("bug/wait-resumed-elsewhere-does-not-kill-the-runner", function()
 	local Fresh = fresh()
-	local waited, s, thread = Fresh.new(), Fresh.new(), nil
+	local waited, s = Fresh.new(), Fresh.new()
+	local thread: thread
 	s:Connect(function()
 		thread = coroutine.running()
 		waited:Wait()
@@ -856,10 +895,10 @@ test("bug/wait-resumed-elsewhere-does-not-kill-the-runner", function()
 end)
 
 test("bug/wait-resumed-elsewhere-is-not-resumed-again", function()
-	local a, b, got = Signal.new(), Signal.new(), {}
+	local a, b, got: { string } = Signal.new(), Signal.new(), {}
 	local thread = task.spawn(function()
-		table.insert(got, (a:Wait()))
-		table.insert(got, (b:Wait()))
+		table.insert(got, a:Wait() :: string)
+		table.insert(got, b:Wait() :: string)
 	end)
 	task.spawn(thread, "timeout")
 	a:Fire("stale")
@@ -891,7 +930,7 @@ test("bug/dead-connection-does-not-pin-handler-or-signal", function()
 			local s, captured = Signal.new(), {}
 			weak[captured], weak[s] = "captured", "signal"
 			held = s:Connect(function()
-				return captured
+				captured.called = true
 			end)
 			if how == "Disconnect" then
 				held:Disconnect()
@@ -927,15 +966,15 @@ end)
 -- Differential fuzz against upstream 2.0.3 (test/upstream.luau), with operations from
 -- inside handlers: nested fires, yields, errors, Wait, DisconnectAll and deferred fires.
 do
-	local function run(Impl, seed)
+	local function run(Impl: Interface, seed: number)
 		H.reset()
 		local S = H.scheduler
 		local x = seed * 7919 + 13
-		local function rand(n)
+		local function rand(n: number): number
 			x = (x * 1103515245 + 12345) % 2147483648
 			return (x // 65536) % n + 1
 		end
-		local log, conns, yielded = {}, {}, {}
+		local log, conns: { Handle }, yielded: { thread } = {}, {}, {}
 		local id, depth = 0, 0
 		local function add(...)
 			table.insert(log, table.concat({ ... }, ":"))
@@ -988,7 +1027,7 @@ do
 				end)
 			elseif r <= 38 then
 				if #yielded > 0 then
-					local thread = table.remove(yielded, rand(#yielded))
+					local thread = table.remove(yielded, rand(#yielded)) :: thread
 					if coroutine.status(thread) == "suspended" then
 						task.spawn(thread, rand(100))
 					end
