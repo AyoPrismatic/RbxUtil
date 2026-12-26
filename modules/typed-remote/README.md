@@ -1,9 +1,9 @@
 > **AI-improved fork.** This is `ayoprismatic/typed-remote`, a fork of [TypedRemote](https://github.com/Sleitnick/RbxUtil/tree/main/modules/typed-remote) by Stephen Leitnick (sleitnick).
-> Its changes were made with AI assistance (Claude) and checked against a spec (`test/spec.luau`).
+> Its changes were made with AI assistance (Claude and Codex) and checked with Lune and REngine.
 > It is not affiliated with or endorsed by the upstream author. For the original package, use `sleitnick/typed-remote` on Wally.
 >
 > ```toml
-> TypedRemote = "ayoprismatic/typed-remote@^1.0.0"
+> TypedRemote = "ayoprismatic/typed-remote@^1.0.2"
 > ```
 >
 > Every change is listed in [CHANGELOG.md](CHANGELOG.md).

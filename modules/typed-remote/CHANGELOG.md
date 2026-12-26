@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## ayoprismatic/typed-remote 1.0.2
 
 - Enabled optimization level 2 and strict checking throughout the package and its tests.
 - Clarified that the direct creators accept an optional parent.
