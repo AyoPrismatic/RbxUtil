@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
 
 - Reflect frozen components, negation and both multiplication overloads in the exported Luau type. Adapted from [upstream's solver work](https://github.com/Sleitnick/RbxUtil/commit/d9abf4e6c4596e07350022d14dd070f927040e80).
 - Enable native compilation for selected rotation and interpolation math. Reuse Euler half-angles and component reads, and skip the dot product on zero-step rotations.

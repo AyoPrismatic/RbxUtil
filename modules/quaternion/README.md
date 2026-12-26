@@ -8,7 +8,7 @@ AyoPrismatic maintains this independent, AI-assisted fork of [Stephen Leitnickâ€
 
 ```toml
 [dependencies]
-Quaternion = "ayoprismatic/quaternion@1.0.0"
+Quaternion = "ayoprismatic/quaternion@1.0.2"
 ```
 
 Run `wally install`. With `Packages` mounted in `ReplicatedStorage`, the following example turns a camera halfway toward a 90-degree yaw while keeping its position.
